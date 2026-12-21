@@ -21,6 +21,7 @@ from app.api import (
 from app.config import settings
 from app.db import database
 from app.db.database import init_db
+from app.engine.runner import AgentRunner, ModelFactory
 from app.market.base import MarketDataProvider, MarketEvent
 from app.runtime import AppRuntime, build_default_market_provider
 
@@ -30,8 +31,10 @@ logger = logging.getLogger(__name__)
 def create_app(
     market_provider: MarketDataProvider | None = None,
     start_market_stream: bool = True,
+    model_factory: ModelFactory | None = None,
+    enable_agent_runner: bool = True,
 ) -> FastAPI:
-    """Application factory supporting custom market providers for offline/test runs."""
+    """Application factory supporting custom market providers and model factories for tests."""
 
     @asynccontextmanager
     async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
@@ -40,9 +43,16 @@ def create_app(
         provider = market_provider or build_default_market_provider()
         ws_hub = WebSocketHub()
         runtime = AppRuntime(market_provider=provider)
+        agent_runner = AgentRunner(
+            runtime=runtime,
+            ws_hub=ws_hub,
+            model_factory=model_factory,
+            enabled=enable_agent_runner,
+        )
 
         fastapi_app.state.ws_hub = ws_hub
         fastapi_app.state.runtime = runtime
+        fastapi_app.state.agent_runner = agent_runner
 
         last_portfolio_emit: dict[int, float] = {}
 
@@ -71,6 +81,7 @@ def create_app(
         try:
             yield
         finally:
+            await agent_runner.stop(unload_model=True)
             unsubscribe()
             if start_market_stream:
                 await provider.stop()

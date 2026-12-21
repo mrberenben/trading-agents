@@ -46,9 +46,9 @@ Execute milestones strictly in order. Each milestone must pass its **Done Criter
 
 ## M3 — Feature Engine & Live AI Agent Runtime (Base `Qwen3-0.6B`)
 **Goal**: End-to-end autonomous agent watching live prices and executing simulated trades using base `Qwen/Qwen3-0.6B`.
-- [ ] Implement `ml/features/indicators.py` and `state_builder.py` (compact JSON state <350 tokens).
-- [ ] Implement `BaseTradingModel` + `Qwen3TradingModel` (CUDA `bf16`, LoRA loading, `enable_thinking` toggle, `<think>` extraction).
-- [ ] Implement `backend/app/engine/runner.py`: scheduled agent decision loop with single-inference concurrency lock, guardrail enforcement, DB logging (`decisions` + `orders` + `trades`), and WS broadcast.
+- [x] Implement `ml/features/indicators.py` and `state_builder.py` (compact JSON state <350 tokens).
+- [x] Implement `BaseTradingModel` + `Qwen3TradingModel` (CUDA `bf16`, LoRA loading, `enable_thinking` toggle, `<think>` extraction).
+- [x] Implement `backend/app/engine/runner.py`: scheduled agent decision loop with single-inference concurrency lock, guardrail enforcement, DB logging (`decisions` + `orders` + `trades`), and WS broadcast.
 
 **Done Criteria**:
 - Starting the agent in the UI produces periodic decisions logged in SQLite and visible live in the UI (including `<think>` trace when enabled).

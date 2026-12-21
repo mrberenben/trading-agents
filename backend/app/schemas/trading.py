@@ -271,8 +271,12 @@ class AgentStatusOut(BaseModel):
     """Live agent lifecycle status, active checkpoint, and portfolio snapshot."""
 
     status: str
-    mode: str = "manual"
+    mode: str = "autonomous"
     decision_interval_sec: int = 60
+    model_loaded: bool = False
+    is_inferring: bool = False
+    device: str | None = None
+    last_error: str | None = None
     run: RunOut | None = None
     active_model: ModelVersionOut | None = None
     portfolio: PortfolioSummary | None = None

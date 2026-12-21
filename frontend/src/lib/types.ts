@@ -165,6 +165,10 @@ export interface AgentStatusOut {
   status: "IDLE" | "RUNNING" | "PAUSED" | "STOPPED" | string;
   mode: string;
   decision_interval_sec: number;
+  model_loaded?: boolean;
+  is_inferring?: boolean;
+  device?: string | null;
+  last_error?: string | null;
   run: RunOut | null;
   active_model: ModelVersionOut | null;
   portfolio: PortfolioSummary | null;

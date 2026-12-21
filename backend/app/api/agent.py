@@ -13,6 +13,7 @@ from app.api.ws import WebSocketHub
 from app.config import settings
 from app.db.database import get_db
 from app.db.models import ModelVersion, Run
+from app.engine.runner import AgentRunner
 from app.engine.simulator import PaperSimulator
 from app.market.base import SUPPORTED_INTERVALS
 from app.runtime import AppRuntime, get_runtime
@@ -26,6 +27,10 @@ from app.schemas.trading import (
 router = APIRouter(prefix="/agent", tags=["agent"])
 SessionDep = Annotated[AsyncSession, Depends(get_db)]
 RuntimeDep = Annotated[AppRuntime, Depends(get_runtime)]
+
+
+def _get_runner(request: Request) -> AgentRunner | None:
+    return getattr(request.app.state, "agent_runner", None)
 
 
 async def _get_active_model(session: AsyncSession) -> ModelVersion | None:
@@ -61,15 +66,33 @@ async def _build_status(
     session: AsyncSession,
     runtime: AppRuntime,
     run: Run | None,
+    request: Request,
 ) -> AgentStatusOut:
     active_model = await _get_active_model(session)
     model_out = ModelVersionOut.model_validate(active_model) if active_model else None
 
+    runner = _get_runner(request)
+    runner_info = (
+        runner.get_status_info()
+        if runner is not None
+        else {
+            "mode": "manual",
+            "model_loaded": False,
+            "is_inferring": False,
+            "device": None,
+            "last_error": None,
+        }
+    )
+
     if run is None:
         return AgentStatusOut(
             status="IDLE",
-            mode="manual",
+            mode=runner_info["mode"],
             decision_interval_sec=runtime.decision_interval_sec,
+            model_loaded=runner_info["model_loaded"],
+            is_inferring=runner_info["is_inferring"],
+            device=runner_info["device"],
+            last_error=runner_info["last_error"],
             run=None,
             active_model=model_out,
             portfolio=None,
@@ -82,8 +105,12 @@ async def _build_status(
 
     return AgentStatusOut(
         status=run.status,
-        mode="manual",
+        mode=runner_info["mode"],
         decision_interval_sec=runtime.decision_interval_sec,
+        model_loaded=runner_info["model_loaded"],
+        is_inferring=runner_info["is_inferring"],
+        device=runner_info["device"],
+        last_error=runner_info["last_error"],
         run=RunOut.model_validate(run),
         active_model=model_out,
         portfolio=portfolio,
@@ -150,10 +177,14 @@ async def _create_fresh_run(
 
 
 @router.get("/status", response_model=AgentStatusOut)
-async def get_agent_status(session: SessionDep, runtime: RuntimeDep) -> AgentStatusOut:
+async def get_agent_status(
+    request: Request,
+    session: SessionDep,
+    runtime: RuntimeDep,
+) -> AgentStatusOut:
     """Return current simulation run state, active checkpoint, and live portfolio."""
     run = await _resolve_active_run(session, runtime)
-    return await _build_status(session, runtime, run)
+    return await _build_status(session, runtime, run, request)
 
 
 @router.post("/start", response_model=AgentStatusOut)
@@ -163,7 +194,7 @@ async def start_agent(
     session: SessionDep,
     runtime: RuntimeDep,
 ) -> AgentStatusOut:
-    """Start a new simulation run or resume a paused run."""
+    """Start a new simulation run or resume a paused run and kick off the AI loop."""
     if payload.timeframe not in SUPPORTED_INTERVALS:
         raise HTTPException(
             status_code=400,
@@ -171,6 +202,7 @@ async def start_agent(
         )
 
     runtime.decision_interval_sec = payload.decision_interval_sec
+    runner = _get_runner(request)
 
     existing = await _resolve_active_run(session, runtime)
     if existing is not None and existing.status == "PAUSED" and payload.resume_if_paused:
@@ -182,9 +214,14 @@ async def start_agent(
             existing.model_version_id = payload.model_version_id
         await session.commit()
         await session.refresh(existing)
-        return await _build_status(session, runtime, existing)
+        await runtime.market_provider.ensure_kline_stream(existing.symbol, existing.timeframe)
+        if runner is not None:
+            await runner.start_run(existing.id, runtime.decision_interval_sec)
+        return await _build_status(session, runtime, existing, request)
 
     if existing is not None and existing.status in ("RUNNING", "PAUSED"):
+        if runner is not None:
+            await runner.pause()
         existing.status = "STOPPED"
         existing.ended_at = datetime.now(UTC)
         runtime.simulators.pop(existing.id, None)
@@ -199,34 +236,51 @@ async def start_agent(
         initial_capital=payload.initial_capital,
         request=request,
     )
-    return await _build_status(session, runtime, run)
+    await runtime.market_provider.ensure_kline_stream(run.symbol, run.timeframe)
+    if runner is not None:
+        await runner.start_run(run.id, runtime.decision_interval_sec)
+    return await _build_status(session, runtime, run, request)
 
 
 @router.post("/pause", response_model=AgentStatusOut)
-async def pause_agent(session: SessionDep, runtime: RuntimeDep) -> AgentStatusOut:
-    """Pause the active simulation run."""
+async def pause_agent(
+    request: Request,
+    session: SessionDep,
+    runtime: RuntimeDep,
+) -> AgentStatusOut:
+    """Pause the active simulation run and suspend autonomous decision ticks."""
     run = await _resolve_active_run(session, runtime)
     if run is None:
         raise HTTPException(status_code=404, detail="No active simulation run to pause.")
+    runner = _get_runner(request)
+    if runner is not None:
+        await runner.pause()
     if run.status == "RUNNING":
         run.status = "PAUSED"
         await session.commit()
         await session.refresh(run)
-    return await _build_status(session, runtime, run)
+    return await _build_status(session, runtime, run, request)
 
 
 @router.post("/stop", response_model=AgentStatusOut)
-async def stop_agent(session: SessionDep, runtime: RuntimeDep) -> AgentStatusOut:
-    """Stop the active simulation run and record ended_at."""
+async def stop_agent(
+    request: Request,
+    session: SessionDep,
+    runtime: RuntimeDep,
+) -> AgentStatusOut:
+    """Stop the active simulation run and halt the autonomous runner loop."""
     run = await _resolve_active_run(session, runtime)
     if run is None:
         raise HTTPException(status_code=404, detail="No active simulation run to stop.")
+    runner = _get_runner(request)
+    if runner is not None:
+        await runner.stop(unload_model=False)
     if run.status != "STOPPED":
         run.status = "STOPPED"
         run.ended_at = datetime.now(UTC)
         await session.commit()
         await session.refresh(run)
-    return await _build_status(session, runtime, run)
+    return await _build_status(session, runtime, run, request)
 
 
 @router.post("/reset", response_model=AgentStatusOut)
@@ -236,7 +290,11 @@ async def reset_agent(
     runtime: RuntimeDep,
     payload: AgentStartRequest | None = None,
 ) -> AgentStatusOut:
-    """Stop any current run and start a fresh paper-trading run with clean capital."""
+    """Stop any current run and start a fresh autonomous paper-trading run."""
+    runner = _get_runner(request)
+    if runner is not None:
+        await runner.pause()
+
     existing = await _resolve_active_run(session, runtime)
     if existing is not None and existing.status != "STOPPED":
         existing.status = "STOPPED"
@@ -273,4 +331,7 @@ async def reset_agent(
         initial_capital=initial_capital,
         request=request,
     )
-    return await _build_status(session, runtime, run)
+    await runtime.market_provider.ensure_kline_stream(run.symbol, run.timeframe)
+    if runner is not None:
+        await runner.start_run(run.id, runtime.decision_interval_sec)
+    return await _build_status(session, runtime, run, request)

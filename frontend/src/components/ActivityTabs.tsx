@@ -361,7 +361,7 @@ export const ActivityTabs = memo(function ActivityTabs() {
                 {decisions.length === 0 ? (
                   <EmptyRow
                     colSpan={8}
-                    message="No AI decisions logged yet. Autonomous Qwen3-0.6B inference + <think> traces activate in M3."
+                    message="No AI decisions logged yet. Click Start Run in the AI Agent panel to run autonomous Qwen3-0.6B inference."
                   />
                 ) : (
                   decisions.map((dec) => {

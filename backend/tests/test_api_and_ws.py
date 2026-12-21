@@ -71,7 +71,11 @@ def _build_test_app(tmp_path: Path, monkeypatch):
         base_step_interval_sec=0.5,
         preloaded_candles=candles,
     )
-    app = create_app(market_provider=replay, start_market_stream=True)
+    app = create_app(
+        market_provider=replay,
+        start_market_stream=True,
+        enable_agent_runner=False,
+    )
     app.dependency_overrides[database.get_db] = override_get_db
     return app
 

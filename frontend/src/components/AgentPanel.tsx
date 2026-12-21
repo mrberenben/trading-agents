@@ -43,6 +43,10 @@ const AgentControlsSection = memo(function AgentControlsSection({
   const marketOrder = useTradingStore((s) => s.marketOrder);
   const models = useTradingStore((s) => s.models);
   const runStatus = useTradingStore((s) => s.agentStatus?.status ?? "IDLE");
+  const modelLoaded = useTradingStore((s) => s.agentStatus?.model_loaded ?? false);
+  const isInferring = useTradingStore((s) => s.agentStatus?.is_inferring ?? false);
+  const runtimeDevice = useTradingStore((s) => s.agentStatus?.device ?? null);
+  const lastError = useTradingStore((s) => s.agentStatus?.last_error ?? null);
   const agentBusy = useTradingStore((s) => s.agentBusy);
 
   const selectSymbol = useTradingStore((s) => s.selectSymbol);
@@ -102,21 +106,36 @@ const AgentControlsSection = memo(function AgentControlsSection({
 
   return (
     <div className="border-b border-[var(--border-subtle)] p-3">
-      <div className="mb-3 flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <Bot className="h-4 w-4 text-amber-400" />
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
-            AI Agent
-          </h2>
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-1.5">
+            <Bot className="h-4 w-4 text-amber-400" />
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-primary)]">
+              AI Agent
+            </h2>
+          </div>
+          <div className="flex items-center gap-1">
+            {isInferring ? (
+              <Badge variant="ai">INFERRING</Badge>
+            ) : modelLoaded ? (
+              <Badge variant="neutral">{(runtimeDevice ?? "GPU").toUpperCase()}</Badge>
+            ) : null}
+            <Badge
+              variant={
+                isRunning ? "up" : isPaused ? "accent" : runStatus === "STOPPED" ? "down" : "neutral"
+              }
+            >
+              {runStatus}
+            </Badge>
+          </div>
         </div>
-        <Badge
-          variant={
-            isRunning ? "up" : isPaused ? "accent" : runStatus === "STOPPED" ? "down" : "neutral"
-          }
-        >
-          {runStatus}
-        </Badge>
-      </div>
+        {lastError ? (
+          <div
+            role="alert"
+            className="mb-2.5 rounded border border-[#f6465d]/30 bg-[#f6465d]/10 px-2 py-1 font-mono text-[10px] text-[#f6465d]"
+          >
+            {lastError}
+          </div>
+        ) : null}
 
       <div className="space-y-2.5">
         <div>
