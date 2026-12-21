@@ -1,6 +1,7 @@
 """Application configuration loaded from environment variables."""
 
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -22,8 +23,20 @@ class Settings(BaseSettings):
 
     data_dir: Path = PROJECT_ROOT / "data"
     artifacts_dir: Path = PROJECT_ROOT / "artifacts"
-    database_url: str = f"sqlite+aiosqlite:///{(PROJECT_ROOT / 'data' / 'trading_agent.db').as_posix()}"
+    database_url: str = (
+        f"sqlite+aiosqlite:///{(PROJECT_ROOT / 'data' / 'trading_agent.db').as_posix()}"
+    )
 
+    # Market data provider settings (strictly public market-data-only endpoints)
+    market_provider: Literal["binance", "replay", "auto"] = "binance"
+    binance_rest_base_url: str = "https://data-api.binance.vision"
+    binance_ws_base_url: str = "wss://data-stream.binance.vision:443"
+    watched_symbols: list[str] = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"]
+    default_kline_interval: str = "1m"
+    orderbook_broadcast_interval_ms: int = 250
+    replay_speed_multiplier: float = 10.0
+
+    # Simulation & model defaults
     default_base_model: str = "Qwen/Qwen3-0.6B"
     default_initial_capital: float = 10_000.0
     default_fee_rate: float = 0.001

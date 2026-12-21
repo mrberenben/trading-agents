@@ -7,7 +7,8 @@ from sqlalchemy import inspect, select, text
 
 from app.db.database import create_engine_and_sessionmaker, init_db
 from app.db.models import Decision, EquitySnapshot, ModelVersion, Order, Position, Run, Trade
-from app.main import app
+from app.main import create_app
+from app.market.replay import ParquetReplayProvider
 
 EXPECTED_TABLES = {
     "model_versions",
@@ -123,7 +124,7 @@ async def test_sqlite_wal_and_tables(tmp_path: Path) -> None:
 
 
 def test_health_endpoint(tmp_path: Path, monkeypatch) -> None:
-    """Verify FastAPI app starts cleanly and exposes /health."""
+    """Verify FastAPI app starts cleanly offline and exposes /health."""
     from app import config, main
     from app.db import database
 
@@ -131,12 +132,17 @@ def test_health_endpoint(tmp_path: Path, monkeypatch) -> None:
     test_engine, test_sessions = create_engine_and_sessionmaker(
         f"sqlite+aiosqlite:///{db_path.as_posix()}"
     )
-    monkeypatch.setattr(config.settings, "database_url", f"sqlite+aiosqlite:///{db_path.as_posix()}")
+    monkeypatch.setattr(
+        config.settings, "database_url", f"sqlite+aiosqlite:///{db_path.as_posix()}"
+    )
     monkeypatch.setattr(database, "engine", test_engine)
     monkeypatch.setattr(database, "async_session_factory", test_sessions)
     monkeypatch.setattr(main, "init_db", lambda: init_db(test_engine, test_sessions))
 
-    with TestClient(app) as client:
+    replay = ParquetReplayProvider(historical_dir=tmp_path, symbols=["BTCUSDT"])
+    test_app = create_app(market_provider=replay, start_market_stream=False)
+
+    with TestClient(test_app) as client:
         resp = client.get("/health")
         assert resp.status_code == 200
         assert resp.json() == {"status": "ok"}

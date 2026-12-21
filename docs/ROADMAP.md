@@ -19,11 +19,11 @@ Execute milestones strictly in order. Each milestone must pass its **Done Criter
 
 ## M1 — Market Data Service & Paper Trading Engine
 **Goal**: Reliable real-time market ingestion + mathematically verified paper-trading simulator (no LLM yet).
-- [ ] Implement `MarketDataProvider` protocol + Binance Spot Market-Data-Only client (`https://data-api.binance.vision`, `wss://data-stream.binance.vision:443`; see [docs/BINANCE_API.md](BINANCE_API.md)) for `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, plus Parquet historical replay fallback.
-- [ ] Handle Binance REST/WS reliability rules: cache `/api/v3/exchangeInfo` filters (`tickSize`, `stepSize`, `minNotional`), pass explicit `symbols` on `/api/v3/ticker/24hr` (weight 2), honor `X-MBX-USED-WEIGHT-1M` & `429`/`418` `Retry-After` backoff, subscribe via combined streams (`@kline_<tf>`, `@bookTicker`, `@depth20@100ms`, `@ticker` — never deprecated `!ticker@arr`), and handle `ping/pong`, `serverShutdown`, and 24h reconnects.
-- [ ] Implement `simulator.py`: virtual wallet, market order fills against live best bid/ask with fees + slippage, `exchangeInfo` precision/lot rounding, average entry price, unrealized PnL, realized PnL, all-time PnL, equity snapshots, and Buy-and-Hold benchmark tracking.
-- [ ] Implement deterministic `guardrails.py` (schema validation, cash/inventory checks, max position %, cooldown).
-- [ ] Expose REST endpoints (`/markets`, `/runs/...`) and WebSocket stream (`/ws/stream`).
+- [x] Implement `MarketDataProvider` protocol + Binance Spot Market-Data-Only client (`https://data-api.binance.vision`, `wss://data-stream.binance.vision:443`; see [docs/BINANCE_API.md](BINANCE_API.md)) for `BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`, plus Parquet historical replay fallback.
+- [x] Handle Binance REST/WS reliability rules: cache `/api/v3/exchangeInfo` filters (`tickSize`, `stepSize`, `minNotional`), pass explicit `symbols` on `/api/v3/ticker/24hr` (weight 2), honor `X-MBX-USED-WEIGHT-1M` & `429`/`418` `Retry-After` backoff, subscribe via combined streams (`@kline_<tf>`, `@bookTicker`, `@depth20@100ms`, `@ticker` — never deprecated `!ticker@arr`), and handle `ping/pong`, `serverShutdown`, and 24h reconnects.
+- [x] Implement `simulator.py`: virtual wallet, market order fills against live best bid/ask with fees + slippage, `exchangeInfo` precision/lot rounding, average entry price, unrealized PnL, realized PnL, all-time PnL, equity snapshots, and Buy-and-Hold benchmark tracking.
+- [x] Implement deterministic `guardrails.py` (schema validation, cash/inventory checks, max position %, cooldown).
+- [x] Expose REST endpoints (`/markets`, `/runs/...`) and WebSocket stream (`/ws/stream`).
 
 **Done Criteria**:
 - Unit tests verify exact PnL, fee, slippage, weighted-average entry, and partial-sell accounting.
