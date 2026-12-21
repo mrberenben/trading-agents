@@ -25,6 +25,8 @@ class AppRuntime:
 
     market_provider: MarketDataProvider
     simulators: dict[int, PaperSimulator] = field(default_factory=dict)
+    active_run_id: int | None = None
+    decision_interval_sec: int = 60
 
     async def get_or_load_simulator(
         self, session: AsyncSession, run: Run
@@ -50,6 +52,9 @@ class AppRuntime:
             pos = sim.get_position(row.symbol)
             pos.qty = row.qty
             pos.avg_entry_price = row.avg_entry_price
+            p_ticker = self.market_provider.get_latest_ticker(row.symbol)
+            if p_ticker is not None and p_ticker.price > 0:
+                sim.last_mark_prices[row.symbol.upper()] = p_ticker.price
 
         # Rehydrate realized PnL and trade stats
         trade_rows = (
@@ -57,7 +62,8 @@ class AppRuntime:
         ).all()
         sim.realized_pnl = sum(t.realized_pnl for t in trade_rows)
         sim.trade_count = len(trade_rows)
-        sim.win_count = sum(1 for t in trade_rows if t.realized_pnl > 0)
+        sim.closed_trade_count = sum(1 for t in trade_rows if t.side == "SELL")
+        sim.win_count = sum(1 for t in trade_rows if t.side == "SELL" and t.realized_pnl > 0)
 
         # Rehydrate latest cash & benchmark if equity snapshots exist
         latest_snap = await session.scalar(

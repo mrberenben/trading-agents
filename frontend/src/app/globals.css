@@ -1,26 +1,85 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  color-scheme: dark;
+  accent-color: #f0b90b;
+
+  --bg-canvas: #0b0e14;
+  --bg-panel: #11161f;
+  --bg-elevated: #171e2b;
+  --bg-inset: #0d1118;
+
+  --border-subtle: #1f2735;
+  --border-strong: #2d384c;
+
+  --text-primary: #eaecef;
+  --text-secondary: #9aa4b2;
+  --text-muted: #677284;
+
+  --color-up: #0ecb81;
+  --color-up-soft: rgb(14 203 129 / 0.14);
+  --color-down: #f6465d;
+  --color-down-soft: rgb(246 70 93 / 0.14);
+  --color-accent: #f0b90b;
+  --color-ai: #38bdf8;
+
+  /* Accessible >= 3:1 contrast against dark panel tracks */
+  --scrollbar-thumb: #4b5870;
+  --scrollbar-track: #11161f;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-background: var(--bg-canvas);
+  --color-foreground: var(--text-primary);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.cex-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+
+@supports not (scrollbar-color: auto) {
+  .cex-scroll {
+    scrollbar-width: auto;
+  }
+
+  .cex-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .cex-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 4px;
+  }
+
+  .cex-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Accessible forced-colors-safe selected tab underline */
+.cex-tab {
+  position: relative;
+}
+
+.cex-tab[aria-selected="true"]::after,
+.cex-tab[data-selected]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 2px solid var(--color-accent);
 }

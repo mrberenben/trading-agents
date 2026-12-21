@@ -107,6 +107,7 @@ class BinanceMarketDataProvider:
         ws_base_url: str = "wss://data-stream.binance.vision:443",
         default_kline_interval: str = "1m",
         orderbook_broadcast_interval_ms: int = 250,
+        ticker_broadcast_interval_ms: int = 200,
         http_client: httpx.AsyncClient | None = None,
         max_ws_age_sec: float = 23 * 3600 + 50 * 60,
     ) -> None:
@@ -115,6 +116,7 @@ class BinanceMarketDataProvider:
         self._ws_base_url = ws_base_url.rstrip("/")
         self._default_interval = default_kline_interval
         self._ob_throttle_sec = max(0.0, orderbook_broadcast_interval_ms / 1000.0)
+        self._ticker_throttle_sec = max(0.0, ticker_broadcast_interval_ms / 1000.0)
         self._max_ws_age_sec = max_ws_age_sec
 
         self._owns_client = http_client is None
@@ -134,6 +136,7 @@ class BinanceMarketDataProvider:
         self._tickers: dict[str, TickerData] = {}
         self._orderbooks: dict[str, OrderBookSnapshot] = {}
         self._last_ob_emit: dict[str, float] = {}
+        self._last_ticker_emit: dict[str, float] = {}
 
         # WebSocket subscription & lifecycle state
         self._active_streams: set[str] = self._build_default_streams()
@@ -587,14 +590,18 @@ class BinanceMarketDataProvider:
                 timestamp_ms=now_ms,
             )
             self._tickers[sym] = ticker
-            await self._emit(
-                MarketEvent(
-                    event_type="market.ticker",
-                    symbol=sym,
-                    ts_ms=now_ms,
-                    data=ticker.model_dump(),
+            mono_now = time.monotonic()
+            last_emit = self._last_ticker_emit.get(sym, 0.0)
+            if (mono_now - last_emit) >= self._ticker_throttle_sec:
+                self._last_ticker_emit[sym] = mono_now
+                await self._emit(
+                    MarketEvent(
+                        event_type="market.ticker",
+                        symbol=sym,
+                        ts_ms=now_ms,
+                        data=ticker.model_dump(),
+                    )
                 )
-            )
             return False
 
         if stream.endswith("@ticker") or data.get("e") == "24hrTicker":
@@ -619,6 +626,7 @@ class BinanceMarketDataProvider:
                 timestamp_ms=ts_ms,
             )
             self._tickers[sym] = ticker
+            self._last_ticker_emit[sym] = time.monotonic()
             await self._emit(
                 MarketEvent(
                     event_type="market.ticker",

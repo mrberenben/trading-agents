@@ -189,7 +189,7 @@ async def place_simulated_order(
                 detail="SELL order requires one of qty, size_pct, or notional_usdt.",
             )
 
-    order, _trade, _snapshot = await persist_fill(
+    order, trade, _snapshot = await persist_fill(
         session=session, simulator=sim, result=result, mark_price=mark_price
     )
     order_out = OrderOut.model_validate(order)
@@ -198,6 +198,9 @@ async def place_simulated_order(
     ws_hub: WebSocketHub | None = getattr(request.app.state, "ws_hub", None)
     if ws_hub is not None:
         await ws_hub.broadcast_sim_event("sim.order_update", order_out.model_dump(mode="json"))
+        if trade is not None:
+            trade_out = TradeOut.model_validate(trade)
+            await ws_hub.broadcast_sim_event("sim.trade", trade_out.model_dump(mode="json"))
         await ws_hub.broadcast_sim_event("sim.portfolio", portfolio.model_dump(mode="json"))
 
     return order_out

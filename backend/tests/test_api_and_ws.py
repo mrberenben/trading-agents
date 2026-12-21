@@ -169,3 +169,65 @@ def test_websocket_streams_ticker_kline_orderbook_and_handles_ping(
                 got_pong = True
                 break
         assert got_pong is True
+
+
+def test_models_and_agent_lifecycle_endpoints(tmp_path: Path, monkeypatch) -> None:
+    """Verify /models and /agent start/pause/stop/reset/status endpoints."""
+    app = _build_test_app(tmp_path, monkeypatch)
+
+    with TestClient(app) as client:
+        models_resp = client.get("/api/v1/models")
+        assert models_resp.status_code == 200
+        models = models_resp.json()
+        assert len(models) >= 1
+        base_id = models[0]["id"]
+
+        act_resp = client.post("/api/v1/models/activate", json={"model_version_id": base_id})
+        assert act_resp.status_code == 200
+        assert act_resp.json()["is_active"] is True
+
+        idle_resp = client.get("/api/v1/agent/status")
+        assert idle_resp.status_code == 200
+        assert idle_resp.json()["status"] == "IDLE"
+
+        start_resp = client.post(
+            "/api/v1/agent/start",
+            json={
+                "symbol": "BTCUSDT",
+                "timeframe": "1m",
+                "decision_interval_sec": 30,
+                "model_version_id": base_id,
+                "thinking_enabled": True,
+                "initial_capital": 10000.0,
+            },
+        )
+        assert start_resp.status_code == 200
+        body = start_resp.json()
+        assert body["status"] == "RUNNING"
+        assert body["run"]["thinking_enabled"] is True
+        run_id = body["run"]["id"]
+
+        pause_resp = client.post("/api/v1/agent/pause")
+        assert pause_resp.status_code == 200
+        assert pause_resp.json()["status"] == "PAUSED"
+
+        resume_resp = client.post(
+            "/api/v1/agent/start",
+            json={"symbol": "BTCUSDT", "timeframe": "1m", "resume_if_paused": True},
+        )
+        assert resume_resp.status_code == 200
+        assert resume_resp.json()["status"] == "RUNNING"
+        assert resume_resp.json()["run"]["id"] == run_id
+
+        stop_resp = client.post("/api/v1/agent/stop")
+        assert stop_resp.status_code == 200
+        assert stop_resp.json()["status"] == "STOPPED"
+
+        reset_resp = client.post(
+            "/api/v1/agent/reset",
+            json={"symbol": "ETHUSDT", "timeframe": "1m", "initial_capital": 5000.0},
+        )
+        assert reset_resp.status_code == 200
+        assert reset_resp.json()["status"] == "RUNNING"
+        assert reset_resp.json()["run"]["id"] != run_id
+        assert reset_resp.json()["portfolio"]["initial_capital"] == 5000.0

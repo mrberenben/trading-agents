@@ -16,6 +16,7 @@ from app.schemas.trading import (
     OrderStatus,
     OrderType,
     PortfolioSummary,
+    PositionOut,
 )
 
 
@@ -99,6 +100,7 @@ class PaperSimulator:
         self.positions: dict[str, PositionState] = {}
         self.last_mark_prices: dict[str, float] = {}
         self.trade_count = 0
+        self.closed_trade_count = 0
         self.win_count = 0
 
     def get_position(self, symbol: str | None = None) -> PositionState:
@@ -134,12 +136,28 @@ class PaperSimulator:
 
         holdings_value = 0.0
         unrealized_pnl = 0.0
+        open_positions: list[PositionOut] = []
         for p_sym, p_state in self.positions.items():
             if p_state.qty <= 0:
                 continue
             p_mark = self.last_mark_prices.get(p_sym, p_state.avg_entry_price)
-            holdings_value += p_state.qty * p_mark
-            unrealized_pnl += (p_mark - p_state.avg_entry_price) * p_state.qty
+            p_val = p_state.qty * p_mark
+            p_cost = p_state.qty * p_state.avg_entry_price
+            p_unrealized = (p_mark - p_state.avg_entry_price) * p_state.qty
+            p_unrealized_pct = (p_unrealized / p_cost * 100.0) if p_cost > 0 else 0.0
+            holdings_value += p_val
+            unrealized_pnl += p_unrealized
+            open_positions.append(
+                PositionOut(
+                    symbol=p_sym,
+                    qty=p_state.qty,
+                    avg_entry_price=p_state.avg_entry_price,
+                    mark_price=p_mark,
+                    market_value=p_val,
+                    unrealized_pnl=p_unrealized,
+                    unrealized_pnl_pct=p_unrealized_pct,
+                )
+            )
 
         total_equity = self.cash_usdt + holdings_value
         all_time_pnl = total_equity - self.initial_capital
@@ -147,10 +165,11 @@ class PaperSimulator:
             (all_time_pnl / self.initial_capital) * 100.0 if self.initial_capital > 0 else 0.0
         )
 
-        sym_cost_basis = pos.qty * pos.avg_entry_price
-        sym_unrealized = (sym_mark - pos.avg_entry_price) * pos.qty if pos.qty > 0 else 0.0
+        total_cost_basis = sum(
+            p.qty * p.avg_entry_price for p in self.positions.values() if p.qty > 0
+        )
         unrealized_pnl_pct = (
-            (sym_unrealized / sym_cost_basis) * 100.0 if sym_cost_basis > 0 else 0.0
+            (unrealized_pnl / total_cost_basis) * 100.0 if total_cost_basis > 0 else 0.0
         )
 
         if self.benchmark_entry_price and self.benchmark_entry_price > 0 and sym_mark > 0:
@@ -160,6 +179,11 @@ class PaperSimulator:
 
         cash_pct = (self.cash_usdt / total_equity) if total_equity > 0 else 0.0
         position_pct = (holdings_value / total_equity) if total_equity > 0 else 0.0
+        win_rate = (
+            (self.win_count / self.closed_trade_count) * 100.0
+            if self.closed_trade_count > 0
+            else 0.0
+        )
 
         return PortfolioSummary(
             run_id=self.run_id,
@@ -179,6 +203,11 @@ class PaperSimulator:
             benchmark_equity=benchmark_equity,
             cash_pct=cash_pct,
             position_pct=position_pct,
+            trade_count=self.trade_count,
+            closed_trade_count=self.closed_trade_count,
+            win_count=self.win_count,
+            win_rate=win_rate,
+            positions=open_positions,
         )
 
     def execute_market_buy(
@@ -321,6 +350,7 @@ class PaperSimulator:
             self.benchmark_entry_price = float(bid_price)
 
         self.trade_count += 1
+        self.closed_trade_count += 1
         if realized_pnl > 0:
             self.win_count += 1
 

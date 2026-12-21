@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import WebSocketHub, markets_router, runs_router, ws_router
+from app.api import (
+    WebSocketHub,
+    agent_router,
+    markets_router,
+    models_router,
+    runs_router,
+    ws_router,
+)
 from app.config import settings
 from app.db import database
 from app.db.database import init_db
@@ -36,19 +44,25 @@ def create_app(
         fastapi_app.state.ws_hub = ws_hub
         fastapi_app.state.runtime = runtime
 
+        last_portfolio_emit: dict[int, float] = {}
+
         async def _on_market_event(event: MarketEvent) -> None:
             await ws_hub.broadcast_market_event(event)
             if event.event_type == "market.ticker":
                 price = float(event.data.get("price") or 0.0)
                 if price > 0:
+                    now_mono = time.monotonic()
                     for sim in list(runtime.simulators.values()):
                         if sim.symbol == event.symbol or event.symbol in sim.positions:
                             summary = sim.update_mark_price(event.symbol, price)
-                            await ws_hub.broadcast_sim_event(
-                                "sim.portfolio",
-                                summary.model_dump(mode="json"),
-                                ts_ms=event.ts_ms,
-                            )
+                            last_ts = last_portfolio_emit.get(sim.run_id, 0.0)
+                            if (now_mono - last_ts) >= 0.25:
+                                last_portfolio_emit[sim.run_id] = now_mono
+                                await ws_hub.broadcast_sim_event(
+                                    "sim.portfolio",
+                                    summary.model_dump(mode="json"),
+                                    ts_ms=event.ts_ms,
+                                )
 
         unsubscribe = provider.subscribe(_on_market_event)
         if start_market_stream:
@@ -79,6 +93,8 @@ def create_app(
 
     fastapi_app.include_router(markets_router, prefix=settings.api_v1_prefix)
     fastapi_app.include_router(runs_router, prefix=settings.api_v1_prefix)
+    fastapi_app.include_router(models_router, prefix=settings.api_v1_prefix)
+    fastapi_app.include_router(agent_router, prefix=settings.api_v1_prefix)
     fastapi_app.include_router(ws_router)
 
     @fastapi_app.get("/health")

@@ -63,6 +63,18 @@ class GuardrailDecision(BaseModel):
     reject_reason: str | None = None
 
 
+class PositionOut(BaseModel):
+    """Live mark-to-market view of a single open spot position."""
+
+    symbol: str
+    qty: float
+    avg_entry_price: float
+    mark_price: float
+    market_value: float
+    unrealized_pnl: float
+    unrealized_pnl_pct: float
+
+
 class PortfolioSummary(BaseModel):
     """Real-time portfolio valuation and PnL summary for a simulation run."""
 
@@ -83,6 +95,11 @@ class PortfolioSummary(BaseModel):
     benchmark_equity: float
     cash_pct: float
     position_pct: float
+    trade_count: int = 0
+    closed_trade_count: int = 0
+    win_count: int = 0
+    win_rate: float = 0.0
+    positions: list[PositionOut] = Field(default_factory=list)
 
 
 class CreateRunRequest(BaseModel):
@@ -219,3 +236,43 @@ class PaginatedEquity(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class ModelVersionOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    base_model: str
+    adapter_path: str | None
+    training_type: str
+    metrics_json: str | None
+    is_active: bool
+    created_at: datetime
+
+
+class ActivateModelRequest(BaseModel):
+    model_version_id: int
+
+
+class AgentStartRequest(BaseModel):
+    """Payload for starting or resuming an agent simulation run."""
+
+    symbol: str = "BTCUSDT"
+    timeframe: str = "1m"
+    decision_interval_sec: int = Field(default=60, ge=5, le=3600)
+    model_version_id: int | None = None
+    thinking_enabled: bool = False
+    initial_capital: float = Field(default=10_000.0, gt=0.0)
+    resume_if_paused: bool = True
+
+
+class AgentStatusOut(BaseModel):
+    """Live agent lifecycle status, active checkpoint, and portfolio snapshot."""
+
+    status: str
+    mode: str = "manual"
+    decision_interval_sec: int = 60
+    run: RunOut | None = None
+    active_model: ModelVersionOut | None = None
+    portfolio: PortfolioSummary | None = None

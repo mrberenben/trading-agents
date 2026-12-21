@@ -199,6 +199,15 @@ async def websocket_stream(
                         new_ticker.model_dump(),
                         ts_ms=new_ticker.timestamp_ms,
                     )
+                with contextlib.suppress(Exception):
+                    new_ob = await provider.get_orderbook(new_sym, depth=20)
+                    if new_ob.bids or new_ob.asks:
+                        await hub.send_envelope(
+                            sub,
+                            "market.orderbook",
+                            new_ob.model_dump(),
+                            ts_ms=new_ob.timestamp_ms,
+                        )
     except WebSocketDisconnect:
         pass
     except Exception as exc:  # noqa: BLE001

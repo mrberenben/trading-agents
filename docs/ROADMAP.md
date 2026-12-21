@@ -33,10 +33,10 @@ Execute milestones strictly in order. Each milestone must pass its **Done Criter
 
 ## M2 — CEX-Style Frontend UI
 **Goal**: Interactive Centralized Exchange workspace wired to live market data and manual/mock paper-trading verification.
-- [ ] Build dark-theme CEX layout: `AssetSidebar`, `PriceChart` (KLineChart `klinecharts/KLineChart` with live candles + BUY/SELL markers), `OrderBook`, and `PnlHeader` (Unrealized PnL, All-Time PnL, Equity).
-- [ ] Build `ActivityTabs`: Open Orders, Current Positions, Trade History, and AI Decision Log (with expandable `<think>` trace viewer).
-- [ ] Build `AgentPanel` controls (Start / Pause / Stop / Reset, symbol/timeframe/interval selector, Thinking Mode toggle, checkpoint selector).
-- [ ] Wire Zustand store + auto-reconnecting WebSocket client.
+- [x] Build dark-theme CEX layout: `AssetSidebar`, `PriceChart` (KLineChart `klinecharts/KLineChart` with live candles + BUY/SELL markers), `OrderBook`, and `PnlHeader` (Unrealized PnL, All-Time PnL, Equity).
+- [x] Build `ActivityTabs`: Open Orders, Current Positions, Trade History, and AI Decision Log (with expandable `<think>` trace viewer).
+- [x] Build `AgentPanel` controls (Start / Pause / Stop / Reset, symbol/timeframe/interval selector, Thinking Mode toggle, checkpoint selector).
+- [x] Wire Zustand store + auto-reconnecting WebSocket client.
 
 **Done Criteria**:
 - Switching assets updates chart, order book, and live price cleanly in <1s.
