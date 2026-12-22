@@ -1,20 +1,14 @@
 "use client";
 
-import { memo, useMemo, useState } from "react";
-import { TrendingUp } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatCurrency, formatPercent, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useTradingStore } from "@/store/tradingStore";
 
-const VIEW_W = 860;
-const VIEW_H = 185;
-const PAD_L = 68;
-const PAD_R = 16;
-const PAD_T = 16;
-const PAD_B = 26;
-const PLOT_W = VIEW_W - PAD_L - PAD_R;
-const PLOT_H = VIEW_H - PAD_T - PAD_B;
+const PAD_L = 12;
+const PAD_R = 56;
+const PAD_T = 12;
+const PAD_B = 22;
 
 interface ChartPoint {
   ts: string;
@@ -24,15 +18,59 @@ interface ChartPoint {
   unrealizedPnl: number;
 }
 
+function formatAxisPrice(val: number, span: number): string {
+  const abs = Math.abs(val);
+  if (abs >= 10_000 || span >= 500) {
+    return `$${val.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  }
+  if (span >= 20) {
+    return `$${val.toLocaleString("en-US", {
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    })}`;
+  }
+  return `$${val.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
 export const EquityCurveChart = memo(function EquityCurveChart() {
   const snapshots = useTradingStore((s) => s.equitySnapshots);
   const portfolio = useTradingStore((s) => s.portfolio);
   const runId = useTradingStore((s) => s.agentStatus?.run?.id);
   const runSymbol = useTradingStore((s) => s.agentStatus?.run?.symbol ?? s.activeSymbol);
 
+  const gradBaseId = useId();
+  const plotWrapRef = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState<{ width: number; height: number }>({
+    width: 640,
+    height: 150,
+  });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
-  const initialCapital = portfolio?.initial_capital ?? 10_000;
+  useEffect(() => {
+    const el = plotWrapRef.current;
+    if (!el) return;
+
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      const nextW = Math.max(160, Math.round(rect.width));
+      const nextH = Math.max(100, Math.round(rect.height));
+      setSize((prev) =>
+        prev.width === nextW && prev.height === nextH
+          ? prev
+          : { width: nextW, height: nextH },
+      );
+    };
+
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const initialCapital = portfolio?.initial_capital ?? 100;
 
   const points = useMemo<ChartPoint[]>(() => {
     if (snapshots.length > 0) {
@@ -70,6 +108,10 @@ export const EquityCurveChart = memo(function EquityCurveChart() {
     return [];
   }, [snapshots, portfolio]);
 
+  const { width, height } = size;
+  const plotW = Math.max(40, width - PAD_L - PAD_R);
+  const plotH = Math.max(40, height - PAD_T - PAD_B);
+
   const geometry = useMemo(() => {
     if (points.length === 0) return null;
 
@@ -83,7 +125,7 @@ export const EquityCurveChart = memo(function EquityCurveChart() {
     }
 
     const rawSpan = maxVal - minVal;
-    const minSpan = Math.max(initialCapital * 0.004, 10);
+    const minSpan = Math.max(initialCapital * 0.01, 1);
     const pad = rawSpan < minSpan ? (minSpan - rawSpan) / 2 : rawSpan * 0.14;
     const yMin = minVal - pad;
     const yMax = maxVal + pad;
@@ -91,9 +133,9 @@ export const EquityCurveChart = memo(function EquityCurveChart() {
 
     const n = points.length;
     const toX = (i: number) =>
-      PAD_L + (n <= 1 ? PLOT_W : (i / (n - 1)) * PLOT_W);
+      PAD_L + (n <= 1 ? plotW : (i / (n - 1)) * plotW);
     const toY = (val: number) =>
-      PAD_T + PLOT_H - ((val - yMin) / yRange) * PLOT_H;
+      PAD_T + plotH - ((val - yMin) / yRange) * plotH;
 
     const eqCoords = points.map((p, i) => ({ x: toX(i), y: toY(p.equity) }));
     const bhCoords = points.map((p, i) => ({ x: toX(i), y: toY(p.benchmark) }));
@@ -105,15 +147,36 @@ export const EquityCurveChart = memo(function EquityCurveChart() {
       .map((pt, i) => `${i === 0 ? "M" : "L"}${pt.x.toFixed(1)},${pt.y.toFixed(1)}`)
       .join(" ");
 
+    const areaBottom = (PAD_T + plotH).toFixed(1);
     const areaPath =
-      `${eqPath} L${eqCoords[eqCoords.length - 1].x.toFixed(1)},${(PAD_T + PLOT_H).toFixed(1)} ` +
-      `L${eqCoords[0].x.toFixed(1)},${(PAD_T + PLOT_H).toFixed(1)} Z`;
+      `${eqPath} L${eqCoords[eqCoords.length - 1].x.toFixed(1)},${areaBottom} ` +
+      `L${eqCoords[0].x.toFixed(1)},${areaBottom} Z`;
 
     const baselineY = toY(initialCapital);
 
-    const gridTicks = [0, 0.33, 0.67, 1].map((frac) => {
+    const yTickCount = plotH >= 130 ? 4 : 3;
+    const gridTicks = Array.from({ length: yTickCount }, (_, idx) => {
+      const frac = idx / (yTickCount - 1);
       const val = yMin + frac * yRange;
       return { val, y: toY(val) };
+    });
+
+    const xTickCount = Math.max(2, Math.min(5, Math.floor(plotW / 145) + 1));
+    const xTicks = Array.from({ length: xTickCount }, (_, idx) => {
+      const ptIdx =
+        xTickCount === 1
+          ? 0
+          : Math.round((idx / (xTickCount - 1)) * (n - 1));
+      return {
+        x: toX(ptIdx),
+        label: formatTime(points[ptIdx].ts),
+        anchor:
+          idx === 0
+            ? ("start" as const)
+            : idx === xTickCount - 1
+              ? ("end" as const)
+              : ("middle" as const),
+      };
     });
 
     return {
@@ -124,15 +187,15 @@ export const EquityCurveChart = memo(function EquityCurveChart() {
       areaPath,
       baselineY,
       gridTicks,
-      yMin,
-      yMax,
+      xTicks,
+      yRange,
     };
-  }, [points, initialCapital]);
+  }, [points, initialCapital, plotW, plotH]);
 
   if (!geometry || points.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">
-        Start a simulation run or place a simulated order to chart Strategy Equity vs Buy &amp; Hold.
+        Start a simulation run or place a paper order to track equity vs Buy &amp; Hold.
       </div>
     );
   }
@@ -145,20 +208,24 @@ export const EquityCurveChart = memo(function EquityCurveChart() {
   const inspected = points[activeIdx];
 
   const stratRetPct =
-    initialCapital > 0 ? ((inspected.equity - initialCapital) / initialCapital) * 100 : 0;
+    initialCapital > 0
+      ? ((inspected.equity - initialCapital) / initialCapital) * 100
+      : 0;
   const bhRetPct =
-    initialCapital > 0 ? ((inspected.benchmark - initialCapital) / initialCapital) * 100 : 0;
+    initialCapital > 0
+      ? ((inspected.benchmark - initialCapital) / initialCapital) * 100
+      : 0;
   const alphaPct = stratRetPct - bhRetPct;
   const latestUp = latest.equity >= initialCapital;
 
   const eqStroke = latestUp ? "var(--positive)" : "var(--negative)";
-  const eqFillId = latestUp ? "eq-grad-up" : "eq-grad-down";
+  const gradId = `${gradBaseId}-${latestUp ? "up" : "down"}`;
 
   const handlePointerMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     if (rect.width <= 0) return;
-    const svgX = ((e.clientX - rect.left) / rect.width) * VIEW_W;
-    const rel = Math.max(0, Math.min(1, (svgX - PAD_L) / PLOT_W));
+    const localX = e.clientX - rect.left;
+    const rel = Math.max(0, Math.min(1, (localX - PAD_L) / plotW));
     const idx = Math.round(rel * (points.length - 1));
     setHoverIdx(idx);
   };
@@ -169,7 +236,9 @@ export const EquityCurveChart = memo(function EquityCurveChart() {
       setHoverIdx((prev) => Math.max(0, (prev ?? points.length - 1) - 1));
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
-      setHoverIdx((prev) => Math.min(points.length - 1, (prev ?? points.length - 1) + 1));
+      setHoverIdx((prev) =>
+        Math.min(points.length - 1, (prev ?? points.length - 1) + 1),
+      );
     } else if (e.key === "Escape") {
       setHoverIdx(null);
     }
@@ -177,51 +246,66 @@ export const EquityCurveChart = memo(function EquityCurveChart() {
 
   const activeEqPt = geometry.eqCoords[activeIdx];
   const activeBhPt = geometry.bhCoords[activeIdx];
+  const tooltipOnLeft = activeEqPt ? activeEqPt.x > PAD_L + plotW * 0.62 : false;
 
   return (
-    <figure className="flex min-h-0 flex-1 flex-col px-3 py-2.5">
-      {/* Compact KPI & legend strip */}
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
-          <span className="inline-flex items-center gap-1.5">
+    <figure className="flex min-h-0 flex-1 flex-col">
+      {/* Quiet, flat summary strip */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-border/50 px-3.5 py-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono tabular-nums">
+          <div className="flex items-baseline gap-1.5">
             <span
-              className={cn("size-2 rounded-full", latestUp ? "bg-positive" : "bg-negative")}
+              className={cn(
+                "inline-block size-1.5 -translate-y-[1px] rounded-full",
+                latestUp ? "bg-positive" : "bg-negative",
+              )}
               aria-hidden="true"
             />
-            <span className="font-sans text-[10px] uppercase tracking-wider text-muted-foreground">
-              Strategy
-            </span>
-            <span className="font-semibold text-foreground">
+            <span className="text-sm font-semibold text-foreground">
               {formatCurrency(inspected.equity)}
             </span>
-            <span className={cn(stratRetPct >= 0 ? "text-positive" : "text-negative")}>
-              ({formatPercent(stratRetPct)})
-            </span>
-          </span>
-
-          <span className="inline-flex items-center gap-1.5">
             <span
-              className="h-0.5 w-3 border-t-2 border-dashed border-info"
+              className={cn(
+                "text-xs font-medium",
+                stratRetPct >= 0 ? "text-positive" : "text-negative",
+              )}
+            >
+              {formatPercent(stratRetPct)}
+            </span>
+          </div>
+
+          <span className="h-3 w-px bg-border" aria-hidden="true" />
+
+          <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <span
+              className="inline-block w-2.5 border-t border-dashed border-muted-foreground/70"
               aria-hidden="true"
             />
-            <span className="font-sans text-[10px] uppercase tracking-wider text-muted-foreground">
-              Buy &amp; Hold ({runSymbol})
-            </span>
-            <span className="font-semibold text-info">
+            <span className="font-sans">Buy &amp; Hold</span>
+            <span className="text-foreground/85">
               {formatCurrency(inspected.benchmark)}
             </span>
-            <span className="text-info/80">({formatPercent(bhRetPct)})</span>
-          </span>
+            <span>{formatPercent(bhRetPct)}</span>
+          </div>
 
-          <Badge variant={alphaPct >= 0 ? "positive" : "negative"} className="h-5 px-1.5 text-[10px]">
-            <TrendingUp className="size-2.5" />
-            Alpha {formatPercent(alphaPct)}
-          </Badge>
+          <span className="h-3 w-px bg-border" aria-hidden="true" />
+
+          <div className="flex items-center gap-1 text-[11px]">
+            <span className="font-sans text-muted-foreground">Alpha</span>
+            <span
+              className={cn(
+                "font-medium",
+                alphaPct >= 0 ? "text-positive" : "text-negative",
+              )}
+            >
+              {formatPercent(alphaPct)}
+            </span>
+          </div>
         </div>
 
         <div className="flex items-center gap-2 font-mono text-[10px] text-muted-foreground tabular-nums">
           {hoverIdx !== null ? (
-            <span className="text-foreground">@ {formatTime(inspected.ts)}</span>
+            <span className="text-foreground">{formatTime(inspected.ts)}</span>
           ) : null}
           <span>
             {runId ? `Run #${runId}` : "Live"} · {snapshots.length || points.length} pts
@@ -229,53 +313,54 @@ export const EquityCurveChart = memo(function EquityCurveChart() {
         </div>
       </div>
 
-      {/* Responsive interactive SVG chart */}
-      <div className="relative min-h-[120px] flex-1">
+      {/* 1:1 pixel-accurate responsive SVG chart — zero aspect distortion */}
+      <div
+        ref={plotWrapRef}
+        className="relative min-h-[115px] w-full flex-1 overflow-hidden"
+      >
         <svg
           role="img"
           tabIndex={0}
+          width={width}
+          height={height}
+          viewBox={`0 0 ${width} ${height}`}
           aria-label={`Equity curve vs Buy and Hold for ${runSymbol}. Strategy ${formatCurrency(latest.equity)} (${formatPercent(stratRetPct)}), Buy and Hold ${formatCurrency(latest.benchmark)} (${formatPercent(bhRetPct)}). Use left and right arrow keys to inspect data points.`}
-          viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-          preserveAspectRatio="none"
           onMouseMove={handlePointerMove}
           onMouseLeave={() => setHoverIdx(null)}
           onKeyDown={handleKeyDown}
-          className="h-full w-full cursor-crosshair select-none rounded-md border border-border bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="block h-full w-full cursor-crosshair select-none focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-inset"
         >
           <title>
             Strategy Equity Curve compared to Buy and Hold Benchmark for {runSymbol}
           </title>
           <defs>
-            <linearGradient id="eq-grad-up" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--positive)" stopOpacity="0.2" />
-              <stop offset="100%" stopColor="var(--positive)" stopOpacity="0.01" />
-            </linearGradient>
-            <linearGradient id="eq-grad-down" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--negative)" stopOpacity="0.2" />
-              <stop offset="100%" stopColor="var(--negative)" stopOpacity="0.01" />
+            <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={eqStroke} stopOpacity="0.16" />
+              <stop offset="100%" stopColor={eqStroke} stopOpacity="0" />
             </linearGradient>
           </defs>
 
-          {/* Horizontal Y gridlines */}
+          {/* Subtle horizontal gridlines + right-aligned Y-axis (consistent with KLineChart) */}
           {geometry.gridTicks.map((tick, idx) => (
             <g key={idx}>
               <line
                 x1={PAD_L}
-                x2={VIEW_W - PAD_R}
-                y1={tick.y}
-                y2={tick.y}
+                x2={width - PAD_R}
+                y1={Math.round(tick.y) + 0.5}
+                y2={Math.round(tick.y) + 0.5}
                 stroke="var(--border)"
+                strokeOpacity={0.55}
                 strokeWidth={1}
               />
               <text
-                x={PAD_L - 6}
-                y={tick.y + 3}
-                textAnchor="end"
+                x={width - PAD_R + 8}
+                y={tick.y + 3.5}
+                textAnchor="start"
                 fill="var(--muted-foreground)"
                 fontSize="10"
-                fontFamily="var(--font-mono), monospace"
+                className="font-mono tabular-nums"
               >
-                ${tick.val.toFixed(0)}
+                {formatAxisPrice(tick.val, geometry.yRange)}
               </text>
             </g>
           ))}
@@ -283,64 +368,76 @@ export const EquityCurveChart = memo(function EquityCurveChart() {
           {/* Initial capital baseline */}
           <line
             x1={PAD_L}
-            x2={VIEW_W - PAD_R}
-            y1={geometry.baselineY}
-            y2={geometry.baselineY}
+            x2={width - PAD_R}
+            y1={Math.round(geometry.baselineY) + 0.5}
+            y2={Math.round(geometry.baselineY) + 0.5}
             stroke="var(--muted-foreground)"
-            strokeOpacity={0.45}
+            strokeOpacity={0.35}
             strokeWidth={1}
-            strokeDasharray="3 4"
+            strokeDasharray="2 4"
           />
 
-          {/* Area fill under strategy equity */}
-          <path d={geometry.areaPath} fill={`url(#${eqFillId})`} />
+          {/* Soft vertical area fill */}
+          <path d={geometry.areaPath} fill={`url(#${gradId})`} />
 
-          {/* Buy & Hold benchmark line */}
+          {/* Subtle neutral Buy & Hold reference curve */}
           <path
             d={geometry.bhPath}
             fill="none"
-            stroke="var(--info)"
-            strokeWidth={1.75}
-            strokeDasharray="5 4"
-            vectorEffect="non-scaling-stroke"
+            stroke="var(--muted-foreground)"
+            strokeOpacity={0.55}
+            strokeWidth={1.25}
+            strokeDasharray="3 3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
 
-          {/* Strategy equity line */}
+          {/* Strategy equity curve */}
           <path
             d={geometry.eqPath}
             fill="none"
             stroke={eqStroke}
-            strokeWidth={2}
-            vectorEffect="non-scaling-stroke"
+            strokeWidth={1.75}
+            strokeLinecap="round"
+            strokeLinejoin="round"
           />
 
-          {/* Crosshair & active point markers */}
+          {/* Crosshair & crisp circular markers */}
           {activeEqPt && activeBhPt ? (
             <g>
               {hoverIdx !== null ? (
                 <line
-                  x1={activeEqPt.x}
-                  x2={activeEqPt.x}
+                  x1={Math.round(activeEqPt.x) + 0.5}
+                  x2={Math.round(activeEqPt.x) + 0.5}
                   y1={PAD_T}
-                  y2={PAD_T + PLOT_H}
+                  y2={PAD_T + plotH}
                   stroke="var(--muted-foreground)"
-                  strokeOpacity={0.5}
+                  strokeOpacity={0.4}
                   strokeWidth={1}
                   strokeDasharray="2 3"
                 />
               ) : null}
+
               <circle
                 cx={activeBhPt.x}
                 cy={activeBhPt.y}
-                r={hoverIdx !== null ? 4 : 3}
-                fill="var(--info)"
+                r={hoverIdx !== null ? 3 : 2.5}
+                fill="var(--muted-foreground)"
                 stroke="var(--background)"
                 strokeWidth={1.5}
+              />
+
+              <circle
+                cx={activeEqPt.x}
+                cy={activeEqPt.y}
+                r={hoverIdx !== null ? 7 : 6}
+                fill={eqStroke}
+                fillOpacity={0.18}
               />
               <circle
                 cx={activeEqPt.x}
                 cy={activeEqPt.y}
-                r={hoverIdx !== null ? 4.5 : 3.5}
+                r={hoverIdx !== null ? 3.5 : 3}
                 fill={eqStroke}
                 stroke="var(--background)"
                 strokeWidth={1.5}
@@ -348,28 +445,61 @@ export const EquityCurveChart = memo(function EquityCurveChart() {
             </g>
           ) : null}
 
-          {/* X-axis start / end timestamps */}
-          <text
-            x={PAD_L}
-            y={VIEW_H - 7}
-            textAnchor="start"
-            fill="var(--muted-foreground)"
-            fontSize="10"
-            fontFamily="var(--font-mono), monospace"
-          >
-            {formatTime(points[0].ts)}
-          </text>
-          <text
-            x={VIEW_W - PAD_R}
-            y={VIEW_H - 7}
-            textAnchor="end"
-            fill="var(--muted-foreground)"
-            fontSize="10"
-            fontFamily="var(--font-mono), monospace"
-          >
-            {formatTime(points[points.length - 1].ts)}
-          </text>
+          {/* Clean evenly distributed X-axis timestamps */}
+          {geometry.xTicks.map((tick, idx) => (
+            <text
+              key={idx}
+              x={tick.x}
+              y={height - 6}
+              textAnchor={tick.anchor}
+              fill="var(--muted-foreground)"
+              fontSize="10"
+              className="font-mono tabular-nums"
+            >
+              {tick.label}
+            </text>
+          ))}
         </svg>
+
+        {/* Subtle floating scrub tooltip */}
+        {hoverIdx !== null && activeEqPt ? (
+          <div
+            style={{
+              left: tooltipOnLeft
+                ? Math.max(PAD_L + 4, activeEqPt.x - 156)
+                : Math.min(width - PAD_R - 148, activeEqPt.x + 12),
+              top: PAD_T + 4,
+            }}
+            className="pointer-events-none absolute z-10 w-[144px] rounded-lg border border-border bg-popover/95 px-2.5 py-1.5 font-mono text-[10px] shadow-[var(--popover-shadow)] backdrop-blur-xs tabular-nums"
+          >
+            <div className="mb-1 text-muted-foreground">
+              {formatTime(inspected.ts)}
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-sans text-muted-foreground">Equity</span>
+              <span className="font-medium text-foreground">
+                {formatCurrency(inspected.equity)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-sans text-muted-foreground">B&amp;H</span>
+              <span className="text-muted-foreground">
+                {formatCurrency(inspected.benchmark)}
+              </span>
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-2 border-t border-border/60 pt-1">
+              <span className="font-sans text-muted-foreground">Alpha</span>
+              <span
+                className={cn(
+                  "font-medium",
+                  alphaPct >= 0 ? "text-positive" : "text-negative",
+                )}
+              >
+                {formatPercent(alphaPct)}
+              </span>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <figcaption className="sr-only">

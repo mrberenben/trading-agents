@@ -1,21 +1,9 @@
 "use client";
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ArrowDown,
-  ChevronRight,
-  Clock,
-  Code2,
-  Loader2,
-  Sparkles,
-} from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { ArrowDown, ChevronRight } from "lucide-react";
+import { ThinkingOrb } from "thinking-orbs";
 import { Button } from "@/components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
 import { formatPrice, formatTime } from "@/lib/format";
 import type { DecisionOut } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -23,16 +11,15 @@ import { useTradingStore } from "@/store/tradingStore";
 
 interface ParsedDecisionMeta {
   reason: string | null;
-  signalBias: "BULL" | "BEAR" | "NEUT" | null;
-  alpha: { pl: number; ps: number; pf: number } | null;
+  markPrice: number | null;
+  posRoe: number | null;
 }
 
 function parseDecisionMeta(dec: DecisionOut): ParsedDecisionMeta {
   let reason: string | null = null;
-  let signalBias: "BULL" | "BEAR" | "NEUT" | null = null;
-  let alpha: { pl: number; ps: number; pf: number } | null = null;
+  let markPrice: number | null = null;
+  let posRoe: number | null = null;
 
-  // Extract human-readable reason from raw_output JSON (stripping <think> block if present)
   if (dec.raw_output) {
     try {
       const stripped = dec.raw_output.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
@@ -53,56 +40,51 @@ function parseDecisionMeta(dec: DecisionOut): ParsedDecisionMeta {
     }
   }
 
-  // Safely parse compact signal bias & alpha from state_json
   if (dec.state_json) {
     try {
       const st = JSON.parse(dec.state_json) as Record<string, unknown>;
-      const sig = st.sig as Record<string, unknown> | undefined;
-      if (sig && typeof sig.b === "string") {
-        const b = sig.b.toUpperCase();
-        if (b === "BULL" || b === "BEAR" || b === "NEUT") {
-          signalBias = b;
-        }
+      if (typeof st.px === "number" && Number.isFinite(st.px) && st.px > 0) {
+        markPrice = st.px;
       }
-      const a = (st.a ?? st.alpha) as Record<string, unknown> | undefined;
+      const p = st.p as Record<string, unknown> | undefined;
       if (
-        a &&
-        typeof a.pl === "number" &&
-        typeof a.ps === "number" &&
-        typeof a.pf === "number"
+        p &&
+        typeof p.side === "string" &&
+        p.side.toUpperCase() !== "FLAT" &&
+        typeof p.roe === "number"
       ) {
-        alpha = { pl: a.pl, ps: a.ps, pf: a.pf };
+        posRoe = p.roe;
       }
     } catch {
-      // Legacy or malformed state_json — ignore cleanly
+      // Ignore malformed legacy state_json
     }
   }
 
-  return { reason, signalBias, alpha };
+  return { reason, markPrice, posRoe };
 }
 
-function getActionBadgeProps(action: string, leverage?: number | null): {
-  variant: "positive" | "negative" | "warning" | "secondary";
-  label: string;
-} {
-  const levSuffix = leverage && leverage > 1 ? ` ${leverage}x` : "";
+function formatActionLabel(
+  action: string,
+  leverage?: number | null,
+): { label: string; isTrade: boolean; colorClass: string; isClose: boolean } {
+  const lev = leverage && leverage > 1 ? ` ${leverage}x` : "";
   switch (action) {
     case "OPEN_LONG":
-      return { variant: "positive", label: `OPEN LONG${levSuffix}` };
+      return { label: `Long${lev}`, isTrade: true, colorClass: "text-positive", isClose: false };
     case "BUY":
-      return { variant: "positive", label: `BUY${levSuffix}` };
+      return { label: `Buy${lev}`, isTrade: true, colorClass: "text-positive", isClose: false };
     case "OPEN_SHORT":
-      return { variant: "negative", label: `OPEN SHORT${levSuffix}` };
+      return { label: `Short${lev}`, isTrade: true, colorClass: "text-negative", isClose: false };
     case "SELL":
-      return { variant: "negative", label: `SELL${levSuffix}` };
+      return { label: `Sell${lev}`, isTrade: true, colorClass: "text-negative", isClose: false };
     case "CLOSE":
-      return { variant: "warning", label: "CLOSE" };
+      return { label: "Close", isTrade: true, colorClass: "text-foreground/70", isClose: true };
     default:
-      return { variant: "secondary", label: action || "HOLD" };
+      return { label: "Hold", isTrade: false, colorClass: "text-muted-foreground", isClose: false };
   }
 }
 
-const DecisionTurnCard = memo(function DecisionTurnCard({
+const DecisionTurnItem = memo(function DecisionTurnItem({
   decision,
 }: {
   decision: DecisionOut;
@@ -111,120 +93,123 @@ const DecisionTurnCard = memo(function DecisionTurnCard({
   const [rawOpen, setRawOpen] = useState(false);
 
   const meta = useMemo(() => parseDecisionMeta(decision), [decision]);
-  const actionBadge = getActionBadgeProps(decision.action, decision.leverage);
-  const latencyLabel =
-    decision.latency_ms >= 1000
-      ? `${(decision.latency_ms / 1000).toFixed(1)}s`
-      : `${Math.round(decision.latency_ms)}ms`;
+  const action = formatActionLabel(decision.action, decision.leverage);
+  const confPct = Math.max(0, Math.min(100, Math.round(decision.confidence * 100)));
+  const sizePct = Math.max(0, Math.min(100, Math.round(decision.size_pct * 100)));
+
+  const summaryParts: string[] = [];
+  if (action.isClose && meta.posRoe !== null) {
+    summaryParts.push(`${meta.posRoe >= 0 ? "+" : ""}${meta.posRoe.toFixed(1)}% ROE`);
+  } else if (action.isTrade && sizePct > 0) {
+    summaryParts.push(`${sizePct}% margin`);
+  }
+  summaryParts.push(`${confPct}% conf`);
+  if (decision.executed_order_id) {
+    summaryParts.push(`#${decision.executed_order_id}`);
+  }
+  if (!decision.valid_json) {
+    summaryParts.push("Fallback");
+  }
 
   return (
-    <article className="group mx-1.5 rounded-xl border-b border-sidebar-border/50 px-2.5 py-2.5 transition-colors last:border-b-0 hover:bg-sidebar-accent/55">
-      {/* Turn meta row */}
-      <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
-        <div className="flex items-center gap-1.5 font-mono text-muted-foreground tabular-nums">
-          <span>{formatTime(decision.timestamp)}</span>
-          <span className="text-border">·</span>
-          <span className="font-sans font-medium text-foreground">{decision.symbol}</span>
-          {meta.signalBias ? (
-            <span
-              className={cn(
-                "font-mono text-[10px] font-medium",
-                meta.signalBias === "BULL"
-                  ? "text-positive"
-                  : meta.signalBias === "BEAR"
-                    ? "text-negative"
-                    : "text-muted-foreground",
-              )}
-            >
-              {meta.signalBias}
+    <article
+      className={cn(
+        "border-b border-sidebar-border/45 px-3.5 transition-colors last:border-b-0 hover:bg-sidebar-accent/35",
+        action.isTrade ? "py-3" : "py-2.5",
+      )}
+    >
+      {/* Line 1: Action + Price + Timestamp */}
+      <div className="flex items-baseline justify-between gap-2">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <span
+            className={cn(
+              "shrink-0 tracking-tight",
+              action.isTrade ? "text-xs font-semibold" : "text-[11px] font-medium",
+              action.colorClass,
+            )}
+          >
+            {action.label}
+          </span>
+          {meta.markPrice ? (
+            <span className="truncate font-mono text-[11px] text-muted-foreground tabular-nums">
+              ${formatPrice(meta.markPrice)}
             </span>
-          ) : null}
+          ) : (
+            <span className="truncate font-mono text-[11px] text-muted-foreground">
+              {decision.symbol}
+            </span>
+          )}
         </div>
-        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-          {latencyLabel}
+        <span className="shrink-0 font-mono text-[10px] text-muted-foreground/70 tabular-nums">
+          {formatTime(decision.timestamp)}
         </span>
       </div>
 
-      {/* Collapsible <think> reasoning disclosure */}
-      {decision.thinking_text ? (
-        <Collapsible open={thinkOpen} onOpenChange={setThinkOpen} className="mb-2">
-          <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-left text-[11px] font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground">
-            <ChevronRight
-              className={cn(
-                "size-3 shrink-0 transition-transform duration-150",
-                thinkOpen && "rotate-90",
-              )}
-            />
-            <span>Thought process</span>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="mt-1">
-            <pre className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg border border-sidebar-border bg-background/75 px-2.5 py-2 font-mono text-[11px] leading-relaxed text-muted-foreground cex-scroll">
-              {decision.thinking_text}
-            </pre>
-          </CollapsibleContent>
-        </Collapsible>
-      ) : null}
-
-      {/* Action badge + readable reasoning */}
-      <div className="space-y-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge variant={actionBadge.variant} className="h-5 px-1.5 font-mono text-[10px]">
-            {actionBadge.label}
-          </Badge>
-          {decision.executed_order_id ? (
-            <Badge variant="outline" className="h-5 px-1.5 font-mono text-[10px] text-muted-foreground">
-              Order #{decision.executed_order_id}
-            </Badge>
-          ) : null}
-          {!decision.valid_json ? (
-            <Badge variant="negative" className="h-5 px-1.5 font-mono text-[10px]">
-              FALLBACK
-            </Badge>
-          ) : null}
-        </div>
-
-        {meta.reason ? (
-          <p className="text-xs leading-relaxed text-foreground/90">{meta.reason}</p>
-        ) : (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            {decision.valid_json
-              ? decision.action === "HOLD"
-                ? "Holding current stance with no entry edge."
-                : `Executed ${actionBadge.label} decision.`
-              : "Invalid JSON output — deterministic guardrail fell back to HOLD."}
-          </p>
+      {/* Line 2: Clear plain-language rationale */}
+      <p
+        className={cn(
+          "mt-1 leading-relaxed text-pretty",
+          action.isTrade
+            ? "text-xs text-foreground/90"
+            : "text-[11.5px] text-muted-foreground",
         )}
+      >
+        {meta.reason ??
+          (decision.valid_json
+            ? action.isTrade
+              ? `Executed ${action.label.toLowerCase()} on ${decision.symbol}.`
+              : "No clear edge; holding current position."
+            : "Invalid model output — defaulted to Hold.")}
+      </p>
 
-        {/* Compact telemetry & raw toggle */}
-        <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] text-muted-foreground">
-          <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
-            <span>Conf {(decision.confidence * 100).toFixed(0)}%</span>
-            {decision.size_pct > 0 ? (
-              <span>Size {(decision.size_pct * 100).toFixed(0)}%</span>
-            ) : null}
-            {meta.alpha ? (
-              <span>
-                α L{(meta.alpha.pl * 100).toFixed(0)}/S{(meta.alpha.ps * 100).toFixed(0)}
-              </span>
-            ) : null}
-          </div>
+      {/* Line 3: Quiet inline summary + Thought / JSON disclosures */}
+      <div className="mt-1.5 flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground/80">
+        <span className="truncate font-mono text-[10px] tabular-nums">
+          {summaryParts.join(" · ")}
+        </span>
+
+        <div className="flex shrink-0 items-center gap-2">
+          {decision.thinking_text ? (
+            <button
+              type="button"
+              onClick={() => setThinkOpen((v) => !v)}
+              aria-expanded={thinkOpen}
+              className="inline-flex cursor-pointer items-center gap-0.5 text-[10.5px] text-muted-foreground transition-colors hover:text-foreground"
+            >
+              <ChevronRight
+                className={cn(
+                  "size-2.5 transition-transform duration-150",
+                  thinkOpen && "rotate-90",
+                )}
+              />
+              Thought
+            </button>
+          ) : null}
+
           <button
             type="button"
             onClick={() => setRawOpen((v) => !v)}
-            className="inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             aria-expanded={rawOpen}
+            className="cursor-pointer text-[10.5px] text-muted-foreground transition-colors hover:text-foreground"
           >
-            <Code2 className="size-2.5" />
-            Raw
+            {rawOpen ? "Hide JSON" : "JSON"}
           </button>
         </div>
-
-        {rawOpen ? (
-          <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap rounded-lg border border-sidebar-border bg-background/75 p-2 font-mono text-[10px] text-muted-foreground cex-scroll">
-            {decision.raw_output}
-          </pre>
-        ) : null}
       </div>
+
+      {/* Inline expanded Thought (clean quote style, no heavy box) */}
+      {thinkOpen && decision.thinking_text ? (
+        <div className="mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap border-l border-sidebar-border pl-2.5 text-[11px] leading-relaxed text-muted-foreground cex-scroll">
+          {decision.thinking_text}
+        </div>
+      ) : null}
+
+      {/* Inline expanded Raw JSON */}
+      {rawOpen ? (
+        <pre className="mt-2 max-h-32 overflow-auto whitespace-pre-wrap rounded-md bg-sidebar-accent/60 p-2 font-mono text-[10px] leading-relaxed text-muted-foreground cex-scroll">
+          {decision.raw_output}
+        </pre>
+      ) : null}
     </article>
   );
 });
@@ -232,9 +217,6 @@ const DecisionTurnCard = memo(function DecisionTurnCard({
 const LiveActivityFooter = memo(function LiveActivityFooter() {
   const runStatus = useTradingStore((s) => s.agentStatus?.status ?? "IDLE");
   const runSymbol = useTradingStore((s) => s.agentStatus?.run?.symbol ?? s.activeSymbol);
-  const activeModelName = useTradingStore(
-    (s) => s.agentStatus?.active_model?.name ?? "qwen3-0.6b",
-  );
   const decisionIntervalSec = useTradingStore(
     (s) => s.agentStatus?.decision_interval_sec ?? 60,
   );
@@ -257,6 +239,7 @@ const LiveActivityFooter = memo(function LiveActivityFooter() {
     return () => clearInterval(id);
   }, [isRunning, isWorking]);
 
+  // 1. Scanning / Analyzing market state
   if (agentLivePhase?.phase === "analyzing") {
     const refNow = nowMs ?? agentLivePhase.started_at_ms ?? 0;
     const elapsedSec = Math.max(
@@ -264,77 +247,71 @@ const LiveActivityFooter = memo(function LiveActivityFooter() {
       (refNow - (agentLivePhase.started_at_ms ?? refNow)) / 1000,
     );
     return (
-      <div className="p-2.5">
-        <div className="rounded-xl border border-sidebar-border bg-background/85 p-2.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-2 font-medium text-foreground">
-              <span className="size-2 animate-pulse rounded-full bg-info" />
-              Analyzing {agentLivePhase.symbol}…
-            </span>
-            <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
-              {elapsedSec.toFixed(1)}s
-            </span>
+      <div className="border-t border-sidebar-border/60 px-3.5 py-3">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <ThinkingOrb
+              state="searching"
+              size={20}
+              theme="auto"
+              aria-label="Scanning market"
+              className="shrink-0"
+            />
+            <div className="min-w-0 leading-tight">
+              <div className="truncate text-xs font-medium text-foreground">
+                Scanning {agentLivePhase.symbol}
+              </div>
+              <div className="truncate text-[10.5px] text-muted-foreground">
+                Reading candles &amp; order flow
+              </div>
+            </div>
           </div>
-          <p className="mt-1 text-[11px] text-muted-foreground">
-            Reading candles, L2 depth, and Futures positioning
-          </p>
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+            {elapsedSec.toFixed(1)}s
+          </span>
         </div>
       </div>
     );
   }
 
+  // 2. Thinking / Deciding (LLM inference)
   if (agentLivePhase?.phase === "inferring" || isServerInferring) {
     const refNow = nowMs ?? agentLivePhase?.started_at_ms ?? 0;
     const started = agentLivePhase?.started_at_ms ?? refNow;
     const elapsedSec = Math.max(0, (refNow - started) / 1000);
-    const alpha = agentLivePhase?.alpha_signal;
-    const bias = agentLivePhase?.signal_bias;
+    const isThinking = Boolean(agentLivePhase?.thinking_enabled);
     const mark = agentLivePhase?.mark_price;
-    const modelLabel = agentLivePhase?.model_name ?? activeModelName;
 
     return (
-      <div className="p-2.5">
-        <div className="rounded-xl border border-info/35 bg-background/85 p-2.5">
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <span className="inline-flex min-w-0 items-center gap-2 font-medium text-foreground">
-              <Loader2 className="size-3.5 shrink-0 animate-spin text-info" />
-              <span className="truncate">
-                {agentLivePhase?.thinking_enabled ? "Thinking" : "Deciding"} ·{" "}
-                <span className="font-mono text-[11px] text-muted-foreground">{modelLabel}</span>
-              </span>
-            </span>
-            <span className="shrink-0 font-mono text-[11px] text-info tabular-nums">
-              {elapsedSec.toFixed(1)}s
-            </span>
+      <div className="border-t border-sidebar-border/60 px-3.5 py-3">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <ThinkingOrb
+              state={isThinking ? "solving" : "working"}
+              size={20}
+              theme="auto"
+              aria-label={isThinking ? "Agent thinking" : "Agent deciding"}
+              className="shrink-0"
+            />
+            <div className="min-w-0 leading-tight">
+              <div className="truncate text-xs font-medium text-foreground">
+                {isThinking ? "Thinking…" : "Deciding…"}
+              </div>
+              <div className="truncate font-mono text-[10.5px] text-muted-foreground tabular-nums">
+                {agentLivePhase?.symbol ?? runSymbol}
+                {mark ? ` · $${formatPrice(mark)}` : ""}
+              </div>
+            </div>
           </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-            {mark ? <span>${formatPrice(mark)}</span> : null}
-            {alpha ? (
-              <span>
-                α L {(alpha.pl * 100).toFixed(0)}% · S {(alpha.ps * 100).toFixed(0)}% · F{" "}
-                {(alpha.pf * 100).toFixed(0)}%
-              </span>
-            ) : null}
-            {bias ? (
-              <span
-                className={cn(
-                  "font-semibold",
-                  bias === "BULL"
-                    ? "text-positive"
-                    : bias === "BEAR"
-                      ? "text-negative"
-                      : "text-muted-foreground",
-                )}
-              >
-                {bias}
-              </span>
-            ) : null}
-          </div>
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+            {elapsedSec.toFixed(1)}s
+          </span>
         </div>
       </div>
     );
   }
 
+  // 3. Monitoring between cycles
   if (isRunning) {
     const cycleMs = Math.max(2, decisionIntervalSec) * 1000;
     const elapsedSinceLast =
@@ -345,41 +322,45 @@ const LiveActivityFooter = memo(function LiveActivityFooter() {
       lastCycleCompletedAtMs && nowMs !== null
         ? Math.max(0, Math.ceil((cycleMs - elapsedSinceLast) / 1000))
         : decisionIntervalSec;
-    const pct =
-      lastCycleCompletedAtMs && nowMs !== null
-        ? Math.min(100, Math.max(0, (elapsedSinceLast / cycleMs) * 100))
-        : 0;
 
     return (
-      <div className="p-2.5">
-        <div className="rounded-xl border border-sidebar-border bg-background/75 px-3 py-2">
-          <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
-            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-              <span className="size-1.5 animate-pulse rounded-full bg-positive" />
+      <div className="border-t border-sidebar-border/60 px-3.5 py-3">
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <ThinkingOrb
+              state="breathing"
+              size={20}
+              theme="auto"
+              aria-label="Monitoring market"
+              className="shrink-0"
+            />
+            <span className="truncate text-xs text-muted-foreground">
               Monitoring <span className="font-medium text-foreground">{runSymbol}</span>
             </span>
-            <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground tabular-nums">
-              <Clock className="size-3" />
-              {remainingSec > 0 ? `${remainingSec}s` : "due"}
-            </span>
           </div>
-          <div className="h-1 w-full overflow-hidden rounded-full bg-sidebar-accent">
-            <div
-              className="h-full rounded-full bg-foreground/45 transition-[width] duration-500"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
+          <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+            {remainingSec > 0 ? `${remainingSec}s` : "now"}
+          </span>
         </div>
       </div>
     );
   }
 
+  // 4. Paused or Idle
   return (
-    <div className="p-2.5">
-      <div className="rounded-xl border border-sidebar-border/80 bg-sidebar-accent/45 px-3 py-2 text-[11px] text-muted-foreground">
-        {runStatus === "PAUSED"
-          ? "Agent paused — resume from the right rail to continue streaming."
-          : "Idle — click Start Run to watch live analysis and decisions."}
+    <div className="border-t border-sidebar-border/60 px-3.5 py-3">
+      <div className="flex items-center gap-2.5">
+        <ThinkingOrb
+          state={runStatus === "PAUSED" ? "breathing" : "listening"}
+          size={20}
+          theme="auto"
+          paused
+          aria-label={runStatus === "PAUSED" ? "Agent paused" : "Agent idle"}
+          className="shrink-0 opacity-50"
+        />
+        <span className="text-xs text-muted-foreground">
+          {runStatus === "PAUSED" ? "Paused" : "Idle — start a run to begin"}
+        </span>
       </div>
     </div>
   );
@@ -397,7 +378,12 @@ export const AgentStreamPanel = memo(function AgentStreamPanel() {
   const [pinnedToBottom, setPinnedToBottom] = useState(true);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
-  // Store keeps newest-first; render oldest -> newest like a live AI chat stream
+  const tradeCount = useMemo(
+    () => decisions.reduce((acc, d) => acc + (d.action !== "HOLD" ? 1 : 0), 0),
+    [decisions],
+  );
+
+  // Store keeps newest-first; render oldest -> newest like a live chat stream
   const chronological = useMemo(() => {
     const ordered = decisions.slice().reverse();
     if (filterMode === "actions") {
@@ -429,102 +415,112 @@ export const AgentStreamPanel = memo(function AgentStreamPanel() {
     setPinnedToBottom(true);
   };
 
-  const statusBadge =
+  const isRunning = runStatus === "RUNNING";
+  const statusLabel =
     agentLivePhase?.phase === "analyzing"
-      ? { variant: "info" as const, label: "Analyzing" }
+      ? "Scanning"
       : agentLivePhase?.phase === "inferring"
-        ? { variant: "info" as const, label: "Thinking" }
-        : runStatus === "RUNNING"
-          ? { variant: "positive" as const, label: "Live" }
+        ? agentLivePhase.thinking_enabled
+          ? "Thinking"
+          : "Deciding"
+        : isRunning
+          ? "Live"
           : runStatus === "PAUSED"
-            ? { variant: "warning" as const, label: "Paused" }
-            : { variant: "secondary" as const, label: "Idle" };
+            ? "Paused"
+            : "Idle";
 
   return (
     <aside
       aria-label="Real-time AI agent activity"
       className="flex h-full flex-col bg-sidebar text-sidebar-foreground"
     >
-      {/* Recessed Sidebar Header */}
+      {/* Minimal Header */}
       <div className="border-b border-sidebar-border/60 px-3.5 py-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <Sparkles className="size-3.5 text-sidebar-foreground" />
-            <h2 className="text-xs font-semibold tracking-tight text-sidebar-foreground">
-              Agent Activity
-            </h2>
-          </div>
-          <Badge variant={statusBadge.variant} className="h-5 px-1.5 text-[10px]">
-            {statusBadge.label}
-          </Badge>
+          <h2 className="text-[13px] font-medium tracking-tight text-sidebar-foreground">
+            Agent Activity
+          </h2>
+          <span
+            className={cn(
+              "text-[11px] font-medium",
+              isRunning ? "text-foreground/80" : "text-muted-foreground",
+            )}
+          >
+            {statusLabel}
+          </span>
         </div>
 
-        <div className="mt-2 flex items-center justify-between gap-2">
-          <span className="truncate font-mono text-[10px] text-muted-foreground">
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <span className="truncate font-mono text-[10px] text-muted-foreground/80">
             {activeModelName}
           </span>
           <div
             role="group"
             aria-label="Filter agent activity"
-            className="inline-flex shrink-0 items-center rounded-lg border border-sidebar-border bg-sidebar-accent/70 p-0.5 text-[10px]"
+            className="flex shrink-0 items-center gap-2.5 text-[11px]"
           >
             <button
               type="button"
               aria-pressed={filterMode === "all"}
               onClick={() => setFilterMode("all")}
               className={cn(
-                "cursor-pointer rounded-md px-1.5 py-0.5 font-medium transition-colors",
+                "cursor-pointer transition-colors",
                 filterMode === "all"
-                  ? "bg-background text-foreground shadow-xs"
+                  ? "font-medium text-foreground"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              All
+              All{decisions.length > 0 ? ` ${decisions.length}` : ""}
             </button>
             <button
               type="button"
               aria-pressed={filterMode === "actions"}
               onClick={() => setFilterMode("actions")}
               className={cn(
-                "cursor-pointer rounded-md px-1.5 py-0.5 font-medium transition-colors",
+                "cursor-pointer transition-colors",
                 filterMode === "actions"
-                  ? "bg-background text-foreground shadow-xs"
+                  ? "font-medium text-foreground"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              Actions
+              Trades{tradeCount > 0 ? ` ${tradeCount}` : ""}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Scrollable Chat / Timeline Feed */}
+      {/* Scrollable Timeline Feed */}
       <div className="relative min-h-0 flex-1">
         <div
           ref={scrollRef}
           onScroll={handleScroll}
-          className="h-full overflow-y-auto py-1 cex-scroll"
+          className="h-full overflow-y-auto cex-scroll"
         >
           {chronological.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center px-5 py-8 text-center">
-              <div className="mb-2.5 flex size-8 items-center justify-center rounded-full border border-sidebar-border bg-background/70 text-muted-foreground">
-                <Sparkles className="size-4" />
-              </div>
+            <div className="flex h-full flex-col items-center justify-center px-6 py-8 text-center">
+              <ThinkingOrb
+                state={isRunning ? "breathing" : "listening"}
+                size={64}
+                theme="auto"
+                paused={!isRunning}
+                aria-label="Agent waiting"
+                className="mb-4"
+              />
               <p className="text-xs font-medium text-foreground">
                 {filterMode === "actions" && decisions.length > 0
-                  ? "No trade actions yet"
-                  : "Agent stream is quiet"}
+                  ? "No trades yet"
+                  : "Waiting for decisions"}
               </p>
-              <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+              <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground text-pretty">
                 {filterMode === "actions" && decisions.length > 0
-                  ? "All logged turns so far were HOLD. Switch to All to inspect reasoning."
-                  : "Start a paper run on the right rail to watch real-time analysis, thoughts, and entries appear here."}
+                  ? "All cycles so far held flat. Switch to All to read each turn."
+                  : "Start a paper run on the right to stream live decisions here."}
               </p>
             </div>
           ) : (
             <div>
               {chronological.map((dec) => (
-                <DecisionTurnCard key={dec.id} decision={dec} />
+                <DecisionTurnItem key={dec.id} decision={dec} />
               ))}
             </div>
           )}
@@ -539,13 +535,13 @@ export const AgentStreamPanel = memo(function AgentStreamPanel() {
               className="pointer-events-auto rounded-full border border-border shadow-md"
             >
               <ArrowDown className="size-3" />
-              Jump to latest
+              Latest
             </Button>
           </div>
         ) : null}
       </div>
 
-      {/* Live Working Status Footer */}
+      {/* Live ThinkingOrb Footer */}
       <LiveActivityFooter />
     </aside>
   );

@@ -45,7 +45,7 @@ export const PnlHeader = memo(function PnlHeader({ onOpenModels }: PnlHeaderProp
   const controlReplay = useTradingStore((s) => s.controlReplay);
   const refreshMarketMode = useTradingStore((s) => s.refreshMarketMode);
 
-  const equity = portfolio?.total_equity ?? 10_000;
+  const equity = portfolio?.total_equity ?? 100;
   const availCash = portfolio?.available_cash_usdt ?? portfolio?.cash_usdt ?? equity;
   const usedMargin = portfolio?.used_margin_usdt ?? 0;
   const riskTier = getRiskTier(runRiskProfile);
@@ -98,15 +98,6 @@ export const PnlHeader = memo(function PnlHeader({ onOpenModels }: PnlHeaderProp
       {/* Row 1: Recessed Shell Navigation Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2">
         <div className="flex items-center gap-2.5">
-          <div
-            aria-hidden="true"
-            className="flex size-6 items-center justify-center rounded-md bg-foreground text-background"
-          >
-            <svg viewBox="0 0 16 16" className="size-3 fill-current">
-              <path d="M8 2.5L14 13H2L8 2.5Z" />
-            </svg>
-          </div>
-
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-sm font-semibold tracking-tight text-foreground">
               Trading Agents
@@ -210,8 +201,6 @@ export const PnlHeader = memo(function PnlHeader({ onOpenModels }: PnlHeaderProp
               Models
             </Button>
           ) : null}
-
-          <ThemeToggle />
         </div>
       </div>
 

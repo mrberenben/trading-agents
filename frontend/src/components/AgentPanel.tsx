@@ -1,19 +1,9 @@
 "use client";
 
-import { memo, useMemo, useState } from "react";
-import {
-  Brain,
-  Flame,
-  Layers,
-  Pause,
-  Play,
-  RotateCcw,
-  Shield,
-  Square,
-  X,
-} from "lucide-react";
+import { type CSSProperties, memo, useMemo, useState } from "react";
+import { Pause, Play, RotateCcw, SlidersHorizontal, Square, X } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
+import { CryptoIcon } from "@/components/CryptoIcon";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -24,7 +14,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatCurrency, formatPrice, formatQty } from "@/lib/format";
@@ -41,12 +30,12 @@ import { cn } from "@/lib/utils";
 import { useTradingStore } from "@/store/tradingStore";
 
 const INTERVAL_OPTIONS = [
-  { value: "5", label: "Every 5s (Replay)" },
-  { value: "15", label: "Every 15s" },
-  { value: "30", label: "Every 30s" },
-  { value: "60", label: "Every 60s" },
-  { value: "300", label: "Every 5m" },
-  { value: "900", label: "Every 15m" },
+  { value: "5", label: "5s (Replay)" },
+  { value: "15", label: "15s" },
+  { value: "30", label: "30s" },
+  { value: "60", label: "60s" },
+  { value: "300", label: "5m" },
+  { value: "900", label: "15m" },
 ];
 
 const SIZE_PRESETS = [0.1, 0.25, 0.5, 1.0];
@@ -61,17 +50,70 @@ const RISK_TONE_TEXT: Record<RiskTone, string> = {
   extreme: "text-risk-extreme",
 };
 
-const RISK_TONE_BADGE: Record<RiskTone, string> = {
-  safe: "border-risk-safe/30 bg-risk-safe/12 text-risk-safe",
-  moderate: "border-risk-moderate/30 bg-risk-moderate/12 text-risk-moderate",
-  balanced: "border-risk-balanced/30 bg-risk-balanced/12 text-risk-balanced",
-  high: "border-risk-high/30 bg-risk-high/12 text-risk-high",
-  extreme: "border-risk-extreme/30 bg-risk-extreme/12 text-risk-extreme",
+const RISK_TIER_CAPTIONS: Record<RiskProfile, string> = {
+  SAFE: "Low liquidation risk",
+  MODERATE: "Controlled leverage",
+  BALANCED: "Balanced volatility",
+  HIGH_RISK: "Tight stop distance",
+  EXTREME: "Liquidates on ~1% move",
 };
+
+const SPARKLE_DOTS = [
+  { left: "16%", top: "54%", size: 3, delay: "0s" },
+  { left: "24%", top: "62%", size: 2.5, delay: "0.7s" },
+  { left: "34%", top: "48%", size: 2.5, delay: "1.4s" },
+  { left: "44%", top: "70%", size: 2, delay: "0.4s" },
+  { left: "58%", top: "52%", size: 2.5, delay: "1.9s" },
+  { left: "66%", top: "34%", size: 3, delay: "1.1s" },
+  { left: "74%", top: "56%", size: 2.5, delay: "2.3s" },
+] as const;
+
+const TIER_LEVERAGES = [5, 15, 25, 50, 100] as const;
+
+function sliderPosToLeverage(pos: number): number {
+  const clamped = Math.max(0, Math.min(100, pos));
+  const segFloat = (clamped / 100) * (TIER_LEVERAGES.length - 1);
+  const idx = Math.min(TIER_LEVERAGES.length - 2, Math.floor(segFloat));
+  const t = segFloat - idx;
+  const raw = TIER_LEVERAGES[idx] + t * (TIER_LEVERAGES[idx + 1] - TIER_LEVERAGES[idx]);
+  return Math.max(5, Math.min(100, Math.round(raw)));
+}
+
+function leverageToSliderPos(leverage: number): number {
+  const clamped = Math.max(5, Math.min(100, leverage));
+  for (let i = 0; i < TIER_LEVERAGES.length - 1; i++) {
+    const lo = TIER_LEVERAGES[i];
+    const hi = TIER_LEVERAGES[i + 1];
+    if (clamped <= hi) {
+      const t = (clamped - lo) / (hi - lo);
+      return ((i + t) / (TIER_LEVERAGES.length - 1)) * 100;
+    }
+  }
+  return 100;
+}
+
+function nearestTierForLeverage(leverage: number) {
+  return RISK_TIERS.reduce((best, cur) =>
+    Math.abs(cur.leverage - leverage) < Math.abs(best.leverage - leverage) ? cur : best,
+  );
+}
 
 function clampSafeSlPct(slPct: number, leverage: number): number {
   const liqDistPct = Math.max(0.05, (1 / leverage - MMR) * 100);
   return Math.min(slPct, Math.max(0.05, 0.75 * liqDistPct));
+}
+
+function formatRunStatus(status: string): { label: string; dotClass: string } {
+  switch (status) {
+    case "RUNNING":
+      return { label: "Running", dotClass: "bg-positive" };
+    case "PAUSED":
+      return { label: "Paused", dotClass: "bg-warning" };
+    case "STOPPED":
+      return { label: "Stopped", dotClass: "bg-negative" };
+    default:
+      return { label: "Idle", dotClass: "bg-muted-foreground/50" };
+  }
 }
 
 const AgentControlsSection = memo(function AgentControlsSection({
@@ -140,6 +182,10 @@ const AgentControlsSection = memo(function AgentControlsSection({
   const estTpRoe = effectiveTpPct * leverage;
   const estSlRoe = effectiveSlPct * leverage;
 
+  const sliderPos = Math.round(leverageToSliderPos(leverage));
+  const riskPct = Math.max(0, Math.min(1, sliderPos / 100));
+  const statusInfo = formatRunStatus(runStatus);
+
   const handleIntervalChange = (val: string) => {
     setLocalIntervalSec(val);
     const parsed = Number(val);
@@ -189,22 +235,31 @@ const AgentControlsSection = memo(function AgentControlsSection({
     }
   };
 
-  const handleCustomLeverageChange = (nextLev: number, commit = true) => {
-    const clamped = Math.max(5, Math.min(100, Math.round(nextLev)));
-    setLocalLeverage(clamped);
-    const nearest = RISK_TIERS.reduce((best, cur) =>
-      Math.abs(cur.leverage - clamped) < Math.abs(best.leverage - clamped) ? cur : best,
-    );
+  const handleSliderInput = (nextPos: number, commit = false) => {
+    const nextLev = sliderPosToLeverage(nextPos);
+    const nearest = nearestTierForLeverage(nextLev);
+    setLocalLeverage(nextLev);
     setLocalRiskProfile(nearest.profile);
     onRiskDefaultsChange({
-      leverage: clamped,
+      leverage: nextLev,
       tpPct: nearest.tpPricePct,
-      slPct: clampSafeSlPct(nearest.slPricePct, clamped),
+      slPct: clampSafeSlPct(nearest.slPricePct, nextLev),
     });
     if (commit && (isRunning || isPaused)) {
       void updateAgentConfig({
+        risk_control_enabled: true,
         risk_profile: nearest.profile,
-        leverage: clamped,
+        leverage: nextLev,
+      });
+    }
+  };
+
+  const commitCurrentRisk = () => {
+    if (isRunning || isPaused) {
+      void updateAgentConfig({
+        risk_control_enabled: true,
+        risk_profile: riskProfile,
+        leverage,
       });
     }
   };
@@ -222,7 +277,7 @@ const AgentControlsSection = memo(function AgentControlsSection({
 
   const selectedIntervalLabel =
     INTERVAL_OPTIONS.find((opt) => opt.value === decisionIntervalSec)?.label ??
-    `Every ${decisionIntervalSec}s`;
+    `${decisionIntervalSec}s`;
 
   const buildPayload = () => {
     const parsedCap = Number(initialCapital);
@@ -232,7 +287,7 @@ const AgentControlsSection = memo(function AgentControlsSection({
       decision_interval_sec: Number(decisionIntervalSec) || 60,
       model_version_id: activeModelId ? Number(activeModelId) : null,
       thinking_enabled: thinkingEnabled,
-      initial_capital: Number.isFinite(parsedCap) && parsedCap > 0 ? parsedCap : 10_000,
+      initial_capital: Number.isFinite(parsedCap) && parsedCap > 0 ? parsedCap : 100,
       risk_control_enabled: riskControlEnabled,
       risk_profile: riskProfile,
       leverage,
@@ -241,246 +296,254 @@ const AgentControlsSection = memo(function AgentControlsSection({
   };
 
   return (
-    <div className="flex flex-col gap-3 p-3">
-      {/* Status strip */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <Badge
-            variant={
-              isRunning
-                ? "positive"
-                : isPaused
-                  ? "warning"
-                  : runStatus === "STOPPED"
-                    ? "negative"
-                    : "secondary"
-            }
-            className="h-5 px-1.5 font-mono text-[10px]"
-          >
-            {runStatus}
-          </Badge>
-          {isInferring ? (
-            <Badge variant="info" className="h-5 px-1.5 font-mono text-[10px]">
-              INFERRING
-            </Badge>
-          ) : modelLoaded ? (
-            <Badge variant="outline" className="h-5 px-1.5 font-mono text-[10px] text-muted-foreground">
-              {(runtimeDevice ?? "GPU").toUpperCase()}
-            </Badge>
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="min-h-0 flex-1 overflow-y-auto cex-scroll">
+        {/* Clean Status Bar */}
+        <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2.5">
+          <div className="flex items-center gap-2 text-xs">
+            <span className="relative flex size-2 items-center justify-center">
+              {isRunning ? (
+                <span className="absolute inline-flex size-full animate-ping rounded-full bg-positive/60" />
+              ) : null}
+              <span className={cn("relative size-1.5 rounded-full", statusInfo.dotClass)} />
+            </span>
+            <span className="font-medium text-foreground">{statusInfo.label}</span>
+            {isInferring ? (
+              <span className="font-mono text-[10px] text-info">· inferring</span>
+            ) : modelLoaded ? (
+              <span className="font-mono text-[10px] text-muted-foreground">
+                · {(runtimeDevice ?? "GPU").toUpperCase()}
+              </span>
+            ) : null}
+          </div>
+
+          {onOpenModels ? (
+            <button
+              type="button"
+              onClick={onOpenModels}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <SlidersHorizontal className="size-3" />
+              Models
+            </button>
           ) : null}
         </div>
-        {onOpenModels ? (
-          <Button
-            variant="ghost"
-            size="xs"
-            onClick={onOpenModels}
-            className="h-6 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-          >
-            <Layers className="size-3" />
-            Retrain
-          </Button>
-        ) : null}
-      </div>
 
-      {lastError ? (
-        <Alert variant="destructive" className="px-2.5 py-2">
-          <AlertDescription className="font-mono text-[11px]">{lastError}</AlertDescription>
-        </Alert>
-      ) : null}
-
-      {/* Model Checkpoint */}
-      <div className="space-y-1">
-        <Label className="text-[11px] font-medium text-muted-foreground">Model Checkpoint</Label>
-        <Select
-          value={activeModelId}
-          onValueChange={(val) => {
-            if (val) void activateModel(Number(val));
-          }}
-          disabled={agentBusy || models.length === 0}
-        >
-          <SelectTrigger aria-label="Model checkpoint" size="sm" className="w-full text-xs">
-            <SelectValue placeholder="qwen3-0.6b-base">
-              {activeModel?.name ?? "qwen3-0.6b-base"}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent align="start">
-            {models.map((m) => (
-              <SelectItem key={m.id} value={String(m.id)} className="text-xs">
-                <div className="flex flex-col leading-tight">
-                  <span className="font-medium">{m.name}</span>
-                  <span className="text-[10px] text-muted-foreground">
-                    {m.training_type.toUpperCase()} · {m.base_model}
-                  </span>
-                </div>
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      {/* Pair & Timeframe */}
-      <div className="grid grid-cols-2 gap-2">
-        <div className="space-y-1">
-          <Label className="text-[11px] font-medium text-muted-foreground">Target Pair</Label>
-          <Select
-            value={activeSymbol}
-            onValueChange={(val) => {
-              if (val) void selectSymbol(val);
-            }}
-          >
-            <SelectTrigger aria-label="Target pair" size="sm" className="w-full font-mono text-xs">
-              <SelectValue>{activeSymbol}</SelectValue>
-            </SelectTrigger>
-            <SelectContent align="start">
-              {symbolList.map((sym) => (
-                <SelectItem key={sym} value={sym} className="font-mono text-xs">
-                  {sym}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="space-y-1">
-          <Label className="text-[11px] font-medium text-muted-foreground">Timeframe</Label>
-          <Select
-            value={activeInterval}
-            onValueChange={(val) => {
-              if (val) void selectInterval(val as Timeframe);
-            }}
-          >
-            <SelectTrigger aria-label="Candle timeframe" size="sm" className="w-full font-mono text-xs">
-              <SelectValue>{activeInterval}</SelectValue>
-            </SelectTrigger>
-            <SelectContent align="start">
-              {SUPPORTED_TIMEFRAMES.map((tf) => (
-                <SelectItem key={tf} value={tf} className="font-mono text-xs">
-                  {tf}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      </div>
-
-      {/* Cycle & Capital */}
-      <div className="grid grid-cols-2 gap-2">
-        <div className="space-y-1">
-          <Label className="text-[11px] font-medium text-muted-foreground">Decision Cycle</Label>
-          <Select
-            value={decisionIntervalSec}
-            onValueChange={(val) => {
-              if (val) handleIntervalChange(val);
-            }}
-          >
-            <SelectTrigger aria-label="Decision interval" size="sm" className="w-full text-xs">
-              <SelectValue>{selectedIntervalLabel}</SelectValue>
-            </SelectTrigger>
-            <SelectContent align="start">
-              {INTERVAL_OPTIONS.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        <div className="space-y-1">
-          <Label htmlFor="initial-capital-input" className="text-[11px] font-medium text-muted-foreground">
-            Start Capital ($)
-          </Label>
-          <Input
-            id="initial-capital-input"
-            type="number"
-            min={100}
-            step={500}
-            value={initialCapital}
-            onChange={(e) => onInitialCapitalChange(e.target.value)}
-            className="h-7 font-mono text-xs tabular-nums"
-          />
-        </div>
-      </div>
-
-      {/* Thinking Mode */}
-      <div className="flex items-center justify-between rounded-xl border border-border/80 bg-surface px-3 py-2.5">
-        <div className="flex items-center gap-2">
-          <Brain className="size-3.5 text-info" />
-          <div className="leading-tight">
-            <Label htmlFor="thinking-mode-switch" className="cursor-pointer text-xs font-medium text-foreground">
-              Thinking Mode
-            </Label>
-            <span className="block text-[10px] text-muted-foreground">
-              &lt;think&gt; trace (32 tok budget)
-            </span>
+        {lastError ? (
+          <div className="px-3.5 pt-3">
+            <Alert variant="destructive" className="px-2.5 py-2">
+              <AlertDescription className="font-mono text-[11px]">{lastError}</AlertDescription>
+            </Alert>
           </div>
-        </div>
-        <Switch
-          id="thinking-mode-switch"
-          checked={thinkingEnabled}
-          onCheckedChange={handleThinkingChange}
-          aria-label="Toggle Thinking Mode"
-        />
-      </div>
+        ) : null}
 
-      {/* Risk Control + Base UI Sliders */}
-      <div className="rounded-xl border border-border/80 bg-surface p-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            {riskControlEnabled ? (
-              <Shield className={cn("size-3.5", RISK_TONE_TEXT[activeTier.tone])} />
-            ) : (
-              <Flame className="size-3.5 text-info" />
-            )}
-            <div className="leading-tight">
-              <Label htmlFor="risk-control-switch" className="cursor-pointer text-xs font-medium text-foreground">
-                Risk Control
-              </Label>
-              <span className="block text-[10px] text-muted-foreground">
-                {riskControlEnabled ? "User Slider · Auto TP/SL" : "OFF · AI Decides All"}
-              </span>
+        {/* Core Parameters — Clean Flat Grid */}
+        <div className="space-y-3 px-3.5 py-3.5">
+          <div className="space-y-1">
+            <Label className="text-[11px] font-normal text-muted-foreground">Model</Label>
+            <Select
+              value={activeModelId}
+              onValueChange={(val) => {
+                if (val) void activateModel(Number(val));
+              }}
+              disabled={agentBusy || models.length === 0}
+            >
+              <SelectTrigger aria-label="Model checkpoint" size="sm" className="w-full text-xs">
+                <SelectValue placeholder="qwen3-0.6b-base">
+                  {activeModel?.name ?? "qwen3-0.6b-base"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectContent align="start">
+                {models.map((m) => (
+                  <SelectItem key={m.id} value={String(m.id)} className="py-2 text-xs">
+                    <div className="flex flex-col leading-tight">
+                      <span className="font-medium text-foreground">{m.name}</span>
+                      <span className="mt-0.5 text-[10px] text-muted-foreground">
+                        {m.training_type.toUpperCase()} · {m.base_model}
+                      </span>
+                    </div>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1">
+              <Label className="text-[11px] font-normal text-muted-foreground">Pair</Label>
+              <Select
+                value={activeSymbol}
+                onValueChange={(val) => {
+                  if (val) void selectSymbol(val);
+                }}
+              >
+                <SelectTrigger aria-label="Target pair" size="sm" className="w-full font-mono text-xs">
+                  <SelectValue>
+                    <CryptoIcon symbol={activeSymbol} className="size-3.5" />
+                    <span>{activeSymbol}</span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent align="start">
+                  {symbolList.map((sym) => (
+                    <SelectItem key={sym} value={sym} className="font-mono text-xs">
+                      <CryptoIcon symbol={sym} className="size-3.5" />
+                      <span>{sym}</span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-[11px] font-normal text-muted-foreground">Timeframe</Label>
+              <Select
+                value={activeInterval}
+                onValueChange={(val) => {
+                  if (val) void selectInterval(val as Timeframe);
+                }}
+              >
+                <SelectTrigger aria-label="Candle timeframe" size="sm" className="w-full font-mono text-xs">
+                  <SelectValue>{activeInterval}</SelectValue>
+                </SelectTrigger>
+                <SelectContent align="start">
+                  {SUPPORTED_TIMEFRAMES.map((tf) => (
+                    <SelectItem key={tf} value={tf} className="font-mono text-xs">
+                      {tf}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
           </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="space-y-1">
+              <Label className="text-[11px] font-normal text-muted-foreground">Cycle</Label>
+              <Select
+                value={decisionIntervalSec}
+                onValueChange={(val) => {
+                  if (val) handleIntervalChange(val);
+                }}
+              >
+                <SelectTrigger aria-label="Decision interval" size="sm" className="w-full text-xs">
+                  <SelectValue>{selectedIntervalLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectContent align="start">
+                  {INTERVAL_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="initial-capital-input" className="text-[11px] font-normal text-muted-foreground">
+                Capital ($)
+              </Label>
+              <Input
+                id="initial-capital-input"
+                type="number"
+                inputMode="decimal"
+                min={10}
+                step={10}
+                value={initialCapital}
+                onChange={(e) => onInitialCapitalChange(e.target.value)}
+                className="h-7 font-mono text-xs tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Thinking Mode — Flat Setting Row */}
+        <div className="flex items-center justify-between gap-3 border-t border-border/60 px-3.5 py-3">
+          <div className="min-w-0 leading-tight">
+            <Label
+              htmlFor="thinking-mode-switch"
+              className="cursor-pointer text-xs font-medium text-foreground"
+            >
+              Thinking Mode
+            </Label>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              32-tok &lt;think&gt; trace
+            </p>
+          </div>
           <Switch
-            id="risk-control-switch"
-            checked={riskControlEnabled}
-            onCheckedChange={handleRiskToggle}
-            aria-label="Toggle Risk Control"
+            id="thinking-mode-switch"
+            checked={thinkingEnabled}
+            onCheckedChange={handleThinkingChange}
+            aria-label="Toggle Thinking Mode"
           />
         </div>
 
-        {riskControlEnabled ? (
-          <div className="mt-3 space-y-3 border-t border-border pt-3">
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-[11px] font-medium text-muted-foreground">Risk Profile</span>
-                <span
+        {/* Risk Control — ChatGPT-style Pill Selector */}
+        <div className="border-t border-border/60 px-3.5 py-3.5">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 leading-tight">
+              <Label
+                htmlFor="risk-control-switch"
+                className="cursor-pointer text-xs font-medium text-foreground"
+              >
+                Risk Control
+              </Label>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {riskControlEnabled ? "Managed leverage · Auto TP/SL" : "Autonomous · AI decides"}
+              </p>
+            </div>
+            <Switch
+              id="risk-control-switch"
+              checked={riskControlEnabled}
+              onCheckedChange={handleRiskToggle}
+              aria-label="Toggle Risk Control"
+            />
+          </div>
+
+          {riskControlEnabled ? (
+            <div className="mt-4 space-y-3">
+              {/* Centered ChatGPT-inspired semantic intensity caption */}
+              <div className="text-center">
+                <p
                   className={cn(
-                    "rounded-full border px-2 py-0.5 font-mono text-[10px] font-medium",
-                    RISK_TONE_BADGE[activeTier.tone],
+                    "text-xs font-medium tracking-tight transition-colors duration-150",
+                    RISK_TONE_TEXT[activeTier.tone],
                   )}
                 >
-                  {activeTier.label} · {leverage}x
-                </span>
+                  {RISK_TIER_CAPTIONS[activeTier.profile]} ·{" "}
+                  <span className="font-mono font-semibold tabular-nums">{leverage}x</span>
+                </p>
               </div>
 
-              <Slider
-                aria-label="Risk profile"
-                min={0}
-                max={RISK_TIERS.length - 1}
-                step={1}
-                value={[activeTier.step]}
-                onValueChange={(val) => {
-                  const next = Array.isArray(val) ? val[0] : val;
-                  if (typeof next === "number") handleTierSelect(next, false);
-                }}
-                onValueCommitted={(val) => {
-                  const next = Array.isArray(val) ? val[0] : val;
-                  if (typeof next === "number") handleTierSelect(next, true);
-                }}
-              />
+              {/* Tactile Pill Track + Native Accessible Range Input */}
+              <div
+                className="risk-pill-slider"
+                data-tone={activeTier.tone}
+                style={{ "--risk-pct": riskPct } as CSSProperties}
+              >
+                <div className="risk-pill-fill" aria-hidden="true">
+                  {SPARKLE_DOTS.map((dot, idx) => (
+                    <span key={idx} />
+                  ))}
+                </div>
+                <div className="risk-pill-thumb" aria-hidden="true" />
+                <input
+                  type="range"
+                  aria-label="Risk profile and leverage"
+                  aria-valuetext={`${activeTier.label}, ${leverage}x leverage`}
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={sliderPos}
+                  onChange={(e) => handleSliderInput(Number(e.target.value), false)}
+                  onPointerUp={commitCurrentRisk}
+                  onKeyUp={commitCurrentRisk}
+                  onBlur={commitCurrentRisk}
+                  className="absolute inset-0 z-10 h-full w-full cursor-pointer opacity-0"
+                />
+              </div>
 
-              <div className="grid grid-cols-5 gap-1 text-center">
+              {/* Minimal Borderless Tier Snap Marks */}
+              <div className="grid grid-cols-5 text-center">
                 {RISK_TIERS.map((tier) => {
                   const selected = tier.profile === activeTier.profile;
                   return (
@@ -490,115 +553,113 @@ const AgentControlsSection = memo(function AgentControlsSection({
                       aria-pressed={selected}
                       onClick={() => handleTierSelect(tier.step)}
                       className={cn(
-                        "cursor-pointer rounded-md py-1 text-[10px] font-medium transition-colors",
+                        "cursor-pointer rounded py-0.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         selected
-                          ? "bg-background text-foreground shadow-xs ring-1 ring-border"
+                          ? "text-foreground"
                           : "text-muted-foreground hover:text-foreground",
                       )}
                     >
-                      {tier.shortLabel}
-                      <span className="block font-mono text-[9px] text-muted-foreground">
+                      <span
+                        className={cn(
+                          "block text-[10px] leading-tight",
+                          selected ? "font-semibold" : "font-normal",
+                        )}
+                      >
+                        {tier.shortLabel}
+                      </span>
+                      <span className="block font-mono text-[9px] text-muted-foreground/80 tabular-nums">
                         {tier.leverage}x
                       </span>
                     </button>
                   );
                 })}
               </div>
-            </div>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="text-muted-foreground">Fine Leverage (5x–100x)</span>
-                <span className="font-mono font-semibold text-foreground tabular-nums">
-                  {leverage}x
-                </span>
-              </div>
-              <Slider
-                aria-label="Fine leverage"
-                min={5}
-                max={100}
-                step={1}
-                value={[leverage]}
-                onValueChange={(val) => {
-                  const next = Array.isArray(val) ? val[0] : val;
-                  if (typeof next === "number") handleCustomLeverageChange(next, false);
-                }}
-                onValueCommitted={(val) => {
-                  const next = Array.isArray(val) ? val[0] : val;
-                  if (typeof next === "number") handleCustomLeverageChange(next, true);
-                }}
-              />
-            </div>
-
-            <div className="grid grid-cols-3 gap-1.5 rounded-md border border-border bg-card px-2.5 py-2 font-mono text-[10px] tabular-nums">
-              <div>
-                <span className="block font-sans text-[9px] text-muted-foreground">Max Margin</span>
-                <span className="font-medium text-foreground">
-                  {Math.round(activeTier.maxMarginPct * 100)}%
-                </span>
-              </div>
-              <div>
-                <span className="block font-sans text-[9px] text-muted-foreground">Auto TP</span>
-                <span className="font-medium text-positive">
-                  +{effectiveTpPct.toFixed(2)}%{" "}
-                  <span className="text-positive/75">(+{estTpRoe.toFixed(0)}%)</span>
-                </span>
-              </div>
-              <div>
-                <span className="block font-sans text-[9px] text-muted-foreground">Auto SL</span>
-                <span className="font-medium text-negative">
-                  -{effectiveSlPct.toFixed(2)}%{" "}
-                  <span className="text-negative/75">(-{estSlRoe.toFixed(0)}%)</span>
-                </span>
+              {/* Flat Hairline Guardrail Telemetry (no nested card) */}
+              <div className="grid grid-cols-3 divide-x divide-border/60 border-t border-border/50 pt-2.5 text-center font-mono tabular-nums">
+                <div className="px-1">
+                  <span className="block font-sans text-[10px] text-muted-foreground">Margin</span>
+                  <span className="mt-0.5 block text-[11px] font-medium text-foreground">
+                    {Math.round(activeTier.maxMarginPct * 100)}%
+                  </span>
+                </div>
+                <div className="px-1">
+                  <span className="block font-sans text-[10px] text-muted-foreground">Auto TP</span>
+                  <span className="mt-0.5 block text-[11px] font-medium text-positive">
+                    +{effectiveTpPct.toFixed(2)}%
+                  </span>
+                  <span className="block text-[9px] text-positive/75">
+                    +{estTpRoe.toFixed(0)}% ROE
+                  </span>
+                </div>
+                <div className="px-1">
+                  <span className="block font-sans text-[10px] text-muted-foreground">Auto SL</span>
+                  <span className="mt-0.5 block text-[11px] font-medium text-negative">
+                    -{effectiveSlPct.toFixed(2)}%
+                  </span>
+                  <span className="block text-[9px] text-negative/75">
+                    -{estSlRoe.toFixed(0)}% ROE
+                  </span>
+                </div>
               </div>
             </div>
-          </div>
-        ) : (
-          <div className="mt-2.5 rounded-md border border-info/25 bg-info/10 px-2.5 py-2 text-[11px] leading-snug text-info">
-            AI Autonomous Risk active: model chooses direction, margin size, leverage (5x–100x), and
-            exits. Tick-level liquidation remains enforced.
-          </div>
-        )}
+          ) : (
+            <p className="mt-3 rounded-lg bg-muted/45 px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground">
+              Model selects direction, margin allocation, leverage (5x–100x), and exits freely.
+              Tick-level liquidation remains enforced.
+            </p>
+          )}
+        </div>
       </div>
 
-      {/* Primary Lifecycle Actions */}
-      <div className="grid grid-cols-2 gap-1.5 pt-1">
-        <Button
-          variant="default"
-          size="sm"
-          disabled={agentBusy || isRunning}
-          onClick={() => void startAgent(buildPayload())}
-        >
-          <Play className="size-3.5" />
-          {isPaused ? "Resume" : "Start Run"}
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={agentBusy || !isRunning}
-          onClick={() => void pauseAgent()}
-        >
-          <Pause className="size-3.5" />
-          Pause
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={agentBusy || runStatus === "IDLE" || runStatus === "STOPPED"}
-          onClick={() => void stopAgent()}
-        >
-          <Square className="size-3.5" />
-          Stop
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={agentBusy}
-          onClick={() => void resetAgent(buildPayload())}
-        >
-          <RotateCcw className="size-3.5" />
-          Reset
-        </Button>
+      {/* Pinned Lifecycle Footer — Clear Primary/Secondary Hierarchy */}
+      <div className="shrink-0 space-y-1.5 border-t border-border/70 bg-background px-3.5 py-3">
+        {isRunning ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="h-8 w-full font-medium"
+            disabled={agentBusy}
+            onClick={() => void pauseAgent()}
+          >
+            <Pause className="size-3.5" />
+            Pause Run
+          </Button>
+        ) : (
+          <Button
+            variant="default"
+            size="sm"
+            className="h-8 w-full font-medium"
+            disabled={agentBusy}
+            onClick={() => void startAgent(buildPayload())}
+          >
+            <Play className="size-3.5" />
+            {isPaused ? "Resume Run" : "Start Run"}
+          </Button>
+        )}
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 text-xs text-muted-foreground hover:text-foreground"
+            disabled={agentBusy || runStatus === "IDLE" || runStatus === "STOPPED"}
+            onClick={() => void stopAgent()}
+          >
+            <Square className="size-3" />
+            Stop
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 text-xs text-muted-foreground hover:text-foreground"
+            disabled={agentBusy}
+            onClick={() => void resetAgent(buildPayload())}
+          >
+            <RotateCcw className="size-3" />
+            Reset
+          </Button>
+        </div>
       </div>
     </div>
   );
@@ -640,7 +701,7 @@ const ManualOrderSection = memo(function ManualOrderSection({
   const availableCash =
     portfolio?.available_cash_usdt ??
     portfolio?.cash_usdt ??
-    Number(initialCapital || 10000);
+    Number(initialCapital || 100);
   const reservedCash = portfolio?.reserved_cash_usdt ?? 0;
   const activePos = portfolio?.positions.find((p) => p.symbol === activeSymbol);
 
@@ -730,11 +791,11 @@ const ManualOrderSection = memo(function ManualOrderSection({
   );
 
   return (
-    <div className="flex flex-col gap-3 p-3">
+    <div className="flex flex-col gap-3.5 px-3.5 py-3.5">
       <div className="flex items-center justify-between text-[11px] text-muted-foreground">
         <span className="font-medium text-foreground">{activeSymbol} Perpetual</span>
         <span className="font-mono text-[10px]">
-          {orderType === "LIMIT" ? "Limit · 0.02% maker" : "Isolated · 0.04% taker"}
+          {orderType === "LIMIT" ? "Limit · 0.02%" : "Isolated · 0.04%"}
         </span>
       </div>
 
@@ -742,14 +803,14 @@ const ManualOrderSection = memo(function ManualOrderSection({
       <div
         role="group"
         aria-label="Order type"
-        className="grid grid-cols-2 gap-1 rounded-md bg-muted p-0.5"
+        className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-0.5"
       >
         <button
           type="button"
           aria-pressed={orderType === "MARKET"}
           onClick={() => handleSelectOrderType("MARKET")}
           className={cn(
-            "cursor-pointer rounded py-1 text-xs font-medium transition-colors",
+            "cursor-pointer rounded-md py-1 text-xs font-medium transition-colors",
             orderType === "MARKET"
               ? "bg-background text-foreground shadow-xs"
               : "text-muted-foreground hover:text-foreground",
@@ -762,7 +823,7 @@ const ManualOrderSection = memo(function ManualOrderSection({
           aria-pressed={orderType === "LIMIT"}
           onClick={() => handleSelectOrderType("LIMIT")}
           className={cn(
-            "cursor-pointer rounded py-1 text-xs font-medium transition-colors",
+            "cursor-pointer rounded-md py-1 text-xs font-medium transition-colors",
             orderType === "LIMIT"
               ? "bg-background text-foreground shadow-xs"
               : "text-muted-foreground hover:text-foreground",
@@ -789,7 +850,7 @@ const ManualOrderSection = memo(function ManualOrderSection({
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          Open Long
+          Long
         </button>
         <button
           type="button"
@@ -802,22 +863,23 @@ const ManualOrderSection = memo(function ManualOrderSection({
               : "text-muted-foreground hover:text-foreground",
           )}
         >
-          Open Short
+          Short
         </button>
       </div>
 
       {/* Leverage Selector */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px]">
-          <span className="text-muted-foreground">Order Leverage</span>
+          <span className="text-muted-foreground">Leverage</span>
           <span className="font-mono font-semibold text-foreground tabular-nums">{leverage}x</span>
         </div>
         <div className="grid grid-cols-5 gap-1">
           {LEVERAGE_CHIPS.map((lev) => (
             <Button
               key={lev}
-              variant={leverage === lev ? "secondary" : "outline"}
+              variant={leverage === lev ? "secondary" : "ghost"}
               size="xs"
+              aria-pressed={leverage === lev}
               onClick={() => setCustomLeverage(lev)}
               className="font-mono text-[11px] tabular-nums"
             >
@@ -830,8 +892,8 @@ const ManualOrderSection = memo(function ManualOrderSection({
       {orderType === "LIMIT" ? (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <Label htmlFor="limit-price-input" className="text-[11px] text-muted-foreground">
-              Limit Price (USDT)
+            <Label htmlFor="limit-price-input" className="text-[11px] font-normal text-muted-foreground">
+              Limit Price
             </Label>
             <div className="flex items-center gap-1">
               {([-0.01, -0.002, 0.002, 0.01] as const).map((off) => (
@@ -839,7 +901,7 @@ const ManualOrderSection = memo(function ManualOrderSection({
                   key={off}
                   type="button"
                   onClick={() => applyLimitOffset(off)}
-                  className="cursor-pointer rounded border border-border bg-surface px-1 py-0.5 font-mono text-[9px] text-muted-foreground transition-colors hover:border-foreground/40 hover:text-foreground"
+                  className="cursor-pointer rounded px-1 py-0.5 font-mono text-[9px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                 >
                   {off > 0 ? `+${(off * 100).toFixed(1)}%` : `${(off * 100).toFixed(1)}%`}
                 </button>
@@ -860,9 +922,9 @@ const ManualOrderSection = memo(function ManualOrderSection({
       ) : null}
 
       {/* TP / SL % inputs */}
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 gap-2.5">
         <div className="space-y-1">
-          <Label htmlFor="manual-tp-input" className="text-[11px] text-muted-foreground">
+          <Label htmlFor="manual-tp-input" className="text-[11px] font-normal text-muted-foreground">
             TP Price %
           </Label>
           <Input
@@ -877,7 +939,7 @@ const ManualOrderSection = memo(function ManualOrderSection({
           />
         </div>
         <div className="space-y-1">
-          <Label htmlFor="manual-sl-input" className="text-[11px] text-muted-foreground">
+          <Label htmlFor="manual-sl-input" className="text-[11px] font-normal text-muted-foreground">
             SL Price %
           </Label>
           <Input
@@ -897,7 +959,7 @@ const ManualOrderSection = memo(function ManualOrderSection({
       <div className="space-y-1.5">
         <div className="flex items-center justify-between text-[11px]">
           <span className="text-muted-foreground">
-            Avail Margin{reservedCash > 0 ? " (Free)" : ""}
+            Available{reservedCash > 0 ? " (Free)" : ""}
           </span>
           <span className="font-mono font-medium text-foreground tabular-nums">
             {formatCurrency(availableCash)} USDT
@@ -908,8 +970,9 @@ const ManualOrderSection = memo(function ManualOrderSection({
           {SIZE_PRESETS.map((pct) => (
             <Button
               key={pct}
-              variant={sizePct === pct ? "secondary" : "outline"}
+              variant={sizePct === pct ? "secondary" : "ghost"}
               size="xs"
+              aria-pressed={sizePct === pct}
               onClick={() => setSizePct(pct)}
               className="font-mono text-[11px] tabular-nums"
             >
@@ -919,8 +982,8 @@ const ManualOrderSection = memo(function ManualOrderSection({
         </div>
       </div>
 
-      {/* Order Summary */}
-      <div className="space-y-1.5 rounded-xl border border-border/80 bg-surface p-2.5 font-mono text-[11px] tabular-nums">
+      {/* Flat Order Summary */}
+      <div className="space-y-1.5 border-t border-border/60 pt-3 font-mono text-[11px] tabular-nums">
         <div className="flex justify-between">
           <span className="font-sans text-muted-foreground">Margin Cost</span>
           <span className="text-foreground">{formatCurrency(estMarginCost)}</span>
@@ -985,8 +1048,8 @@ const ManualOrderSection = memo(function ManualOrderSection({
         <Alert
           variant={
             lastOrderFeedback.status === "FILLED" ||
-            lastOrderFeedback.status === "OPEN" ||
-            lastOrderFeedback.status === "CANCELLED"
+              lastOrderFeedback.status === "OPEN" ||
+              lastOrderFeedback.status === "CANCELLED"
               ? "default"
               : "destructive"
           }
@@ -994,7 +1057,7 @@ const ManualOrderSection = memo(function ManualOrderSection({
             "px-2.5 py-2",
             lastOrderFeedback.status === "FILLED" && "border-positive/30 bg-positive/10 text-positive",
             (lastOrderFeedback.status === "OPEN" || lastOrderFeedback.status === "CANCELLED") &&
-              "border-warning/30 bg-warning/10 text-warning",
+            "border-warning/30 bg-warning/10 text-warning",
           )}
         >
           <AlertDescription className="font-mono text-[11px] text-current">
@@ -1020,7 +1083,7 @@ export const AgentPanel = memo(function AgentPanel({
   const serverLeverage = useTradingStore((s) => s.agentStatus?.run?.leverage ?? null);
   const serverTier = getRiskTier(serverRiskProfile);
 
-  const [initialCapital, setInitialCapital] = useState("10000");
+  const [initialCapital, setInitialCapital] = useState("100");
   const [localRiskDefaults, setLocalRiskDefaults] = useState<{
     leverage: number;
     tpPct: number | null;
@@ -1058,7 +1121,7 @@ export const AgentPanel = memo(function AgentPanel({
           </TabsList>
         </div>
 
-        <TabsContent value="agent" className="min-h-0 flex-1 overflow-y-auto cex-scroll">
+        <TabsContent value="agent" className="min-h-0 flex-1 overflow-hidden">
           <AgentControlsSection
             initialCapital={initialCapital}
             onInitialCapitalChange={setInitialCapital}

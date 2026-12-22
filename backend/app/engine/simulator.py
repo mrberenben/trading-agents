@@ -182,7 +182,7 @@ class PaperSimulator:
         self,
         run_id: int,
         symbol: str,
-        initial_capital: float = 10_000.0,
+        initial_capital: float = 100.0,
         fee_rate: float = 0.0004,
         maker_fee_rate: float | None = None,
         slippage_bps: float = 2.0,

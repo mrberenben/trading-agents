@@ -41,7 +41,7 @@ class Settings(BaseSettings):
 
     # Simulation & model defaults (USDT-M perpetual isolated-margin defaults)
     default_base_model: str = "Qwen/Qwen3-0.6B"
-    default_initial_capital: float = 10_000.0
+    default_initial_capital: float = 100.0
     default_fee_rate: float = 0.0004
     default_taker_fee_rate: float = 0.0004
     default_maker_fee_rate: float = 0.0002

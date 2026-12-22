@@ -2,6 +2,7 @@
 
 import { memo, useMemo, useState } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
+import { CryptoIcon } from "@/components/CryptoIcon";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -41,10 +42,8 @@ const MarketOptionRow = memo(function MarketOptionRow({
         isActive && "bg-accent",
       )}
     >
-      <div className="flex min-w-0 items-center gap-2">
-        <div className="flex size-4 shrink-0 items-center justify-center text-foreground">
-          {isActive ? <Check className="size-3.5" /> : null}
-        </div>
+      <div className="flex min-w-0 items-center gap-2.5">
+        <CryptoIcon symbol={symbol} className="size-5" />
         <div className="min-w-0 leading-tight">
           <div className="flex items-center gap-1.5">
             <span className="text-xs font-semibold text-foreground">{base}</span>
@@ -57,6 +56,9 @@ const MarketOptionRow = memo(function MarketOptionRow({
                   positionSide === "LONG" ? "bg-positive" : "bg-negative",
                 )}
               />
+            ) : null}
+            {isActive ? (
+              <Check className="size-3 text-muted-foreground" />
             ) : null}
           </div>
           <div className="font-mono text-[10px] text-muted-foreground tabular-nums">
@@ -126,8 +128,9 @@ export const MarketSelector = memo(function MarketSelector() {
     <DropdownMenu open={open} onOpenChange={handleOpenChange}>
       <DropdownMenuTrigger
         aria-label={`Select market pair, current ${activeSymbol}`}
-        className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="inline-flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
+        <CryptoIcon symbol={activeSymbol} className="size-5" />
         <span className="text-sm font-semibold tracking-tight text-foreground">
           {base}
           <span className="font-normal text-muted-foreground">/USDT</span>

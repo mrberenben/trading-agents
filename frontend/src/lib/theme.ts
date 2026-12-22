@@ -35,7 +35,24 @@ export function resolveCssColor(varName: string, alpha?: number): string {
     : `rgba(${r}, ${g}, ${b}, ${resolvedAlpha})`;
 }
 
+export function resolveChartFontFamily(): string {
+  if (typeof window === "undefined") {
+    return "ui-sans-serif, system-ui, sans-serif";
+  }
+
+  const allo = getComputedStyle(document.documentElement)
+    .getPropertyValue("--font-allo-sans")
+    .trim();
+  if (allo) {
+    return `${allo}, ui-sans-serif, system-ui, sans-serif`;
+  }
+
+  const bodyFont = getComputedStyle(document.body).fontFamily.trim();
+  return bodyFont || "ui-sans-serif, system-ui, sans-serif";
+}
+
 export function resolveChartTheme(): DeepPartial<Styles> {
+  const fontFamily = resolveChartFontFamily();
   const up = resolveCssColor("--positive");
   const upSoft = resolveCssColor("--positive", 0.3);
   const down = resolveCssColor("--negative");
@@ -83,8 +100,8 @@ export function resolveChartTheme(): DeepPartial<Styles> {
       },
       priceMark: {
         show: true,
-        high: { show: true, color: mutedFg, textSize: 10 },
-        low: { show: true, color: mutedFg, textSize: 10 },
+        high: { show: true, color: mutedFg, textSize: 10, textFamily: fontFamily, textWeight: "500" },
+        low: { show: true, color: mutedFg, textSize: 10, textFamily: fontFamily, textWeight: "500" },
         last: {
           show: true,
           upColor: up,
@@ -94,8 +111,10 @@ export function resolveChartTheme(): DeepPartial<Styles> {
           text: {
             show: true,
             size: 11,
-            paddingLeft: 4,
-            paddingRight: 4,
+            family: fontFamily,
+            weight: "600",
+            paddingLeft: 5,
+            paddingRight: 5,
             paddingTop: 2,
             paddingBottom: 2,
             color: bg,
@@ -105,8 +124,17 @@ export function resolveChartTheme(): DeepPartial<Styles> {
       tooltip: {
         showRule: "always",
         showType: "standard",
+        title: {
+          show: true,
+          size: 12,
+          family: fontFamily,
+          weight: "600",
+          color: fg,
+        },
         legend: {
           size: 11,
+          family: fontFamily,
+          weight: "400",
           color: mutedFg,
         },
       },
@@ -123,19 +151,38 @@ export function resolveChartTheme(): DeepPartial<Styles> {
           noChangeColor: neutralBarSoft,
         },
       ],
+      lastValueMark: {
+        text: {
+          family: fontFamily,
+          size: 10,
+          weight: "500",
+        },
+      },
       tooltip: {
-        legend: { size: 11, color: mutedFg },
+        title: {
+          show: true,
+          size: 11,
+          family: fontFamily,
+          weight: "500",
+          color: mutedFg,
+        },
+        legend: {
+          size: 11,
+          family: fontFamily,
+          weight: "400",
+          color: mutedFg,
+        },
       },
     },
     xAxis: {
       axisLine: { show: true, color: border, size: 1 },
       tickLine: { show: true, size: 1, length: 3, color: border },
-      tickText: { show: true, color: mutedFg, size: 10 },
+      tickText: { show: true, color: mutedFg, size: 10, family: fontFamily, weight: "400" },
     },
     yAxis: {
       axisLine: { show: true, color: border, size: 1 },
       tickLine: { show: true, size: 1, length: 3, color: border },
-      tickText: { show: true, color: mutedFg, size: 10 },
+      tickText: { show: true, color: mutedFg, size: 10, family: fontFamily, weight: "400" },
     },
     separator: {
       size: 1,
@@ -148,12 +195,31 @@ export function resolveChartTheme(): DeepPartial<Styles> {
       horizontal: {
         show: true,
         line: { show: true, style: "dashed", dashedValue: [4, 2], size: 1, color: crosshairLine },
-        text: { show: true, size: 11, color: fg, backgroundColor: popover },
+        text: {
+          show: true,
+          size: 11,
+          family: fontFamily,
+          weight: "500",
+          color: fg,
+          backgroundColor: popover,
+        },
       },
       vertical: {
         show: true,
         line: { show: true, style: "dashed", dashedValue: [4, 2], size: 1, color: crosshairLine },
-        text: { show: true, size: 11, color: fg, backgroundColor: popover },
+        text: {
+          show: true,
+          size: 11,
+          family: fontFamily,
+          weight: "500",
+          color: fg,
+          backgroundColor: popover,
+        },
+      },
+    },
+    overlay: {
+      text: {
+        family: fontFamily,
       },
     },
   };

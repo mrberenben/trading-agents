@@ -14,6 +14,7 @@ import {
 } from "@/lib/format";
 import {
   getCachedTradeMarkerColors,
+  resolveChartFontFamily,
   resolveChartTheme,
   resolveTradeMarkerColors,
 } from "@/lib/theme";
@@ -125,6 +126,7 @@ function ensureTradeMarkerOverlayRegistered(
             paddingTop: 2,
             paddingBottom: 2,
             size: 10,
+            family: resolveChartFontFamily(),
             weight: "bold",
           },
           ignoreEvent: true,
@@ -326,6 +328,15 @@ const ChartCanvas = memo(function ChartCanvas() {
 
       resizeObserver.observe(containerRef.current);
       setChartReady(true);
+
+      // Re-apply canvas styles once AlloVariable.woff2 finishes loading so Canvas2D repaints with Allo
+      if (typeof document !== "undefined" && "fonts" in document) {
+        void document.fonts.ready.then(() => {
+          if (!cancelled && chartRef.current) {
+            chartRef.current.setStyles(resolveChartTheme());
+          }
+        });
+      }
     });
 
     return () => {

@@ -264,7 +264,7 @@ Backend settings in [`backend/app/config.py`](backend/app/config.py) can be over
 | :--- | :--- | :--- |
 | `DEFAULT_BASE_MODEL` | `Qwen/Qwen3-0.6B` | Base Hugging Face model ID (swappable) |
 | `MARKET_PROVIDER` | `binance` | `binance`, `replay`, or `auto` |
-| `DEFAULT_INITIAL_CAPITAL` | `10000.0` | Starting paper equity in USDT |
+| `DEFAULT_INITIAL_CAPITAL` | `100.0` | Starting paper equity in USDT |
 | `DEFAULT_LEVERAGE` | `25` | Default perpetual leverage (`5`–`100`) |
 | `DEFAULT_TAKER_FEE_RATE` | `0.0004` | Simulated taker fee (`4 bps`) |
 | `DEFAULT_MAKER_FEE_RATE` | `0.0002` | Simulated maker fee (`2 bps`) |

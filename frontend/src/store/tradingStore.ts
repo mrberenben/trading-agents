@@ -821,7 +821,7 @@ export const useTradingStore = create<TradingState>((set, get) => {
             decision_interval_sec: state.agentStatus?.decision_interval_sec ?? 60,
             model_version_id: state.agentStatus?.active_model?.id ?? null,
             thinking_enabled: prevRun?.thinking_enabled ?? false,
-            initial_capital: prevRun?.initial_capital ?? 10_000,
+            initial_capital: prevRun?.initial_capital ?? 100,
             risk_control_enabled: prevRun?.risk_control_enabled ?? true,
             risk_profile: (prevRun?.risk_profile as "SAFE" | "MODERATE" | "BALANCED" | "HIGH_RISK" | "EXTREME" | undefined) ?? "BALANCED",
             leverage: prevRun?.leverage ?? payload.leverage ?? 25,

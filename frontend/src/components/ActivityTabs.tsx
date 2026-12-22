@@ -6,7 +6,6 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
-  TrendingUp,
   X,
 } from "lucide-react";
 import { EquityCurveChart } from "@/components/EquityCurveChart";
@@ -82,7 +81,6 @@ export const ActivityTabs = memo(function ActivityTabs() {
               <CountPill count={positions.length} />
             </TabsTrigger>
             <TabsTrigger value="equity" className="px-2 text-xs">
-              <TrendingUp className="size-3 text-positive" />
               Equity
               <CountPill count={equityCount} />
             </TabsTrigger>
@@ -99,7 +97,6 @@ export const ActivityTabs = memo(function ActivityTabs() {
               <CountPill count={trades.length} />
             </TabsTrigger>
             <TabsTrigger value="decisions" className="px-2 text-xs">
-              <Brain className="size-3 text-info" />
               Decisions
               <CountPill count={decisions.length} />
             </TabsTrigger>
@@ -166,15 +163,16 @@ export const ActivityTabs = memo(function ActivityTabs() {
                           <button
                             type="button"
                             onClick={() => void selectSymbol(pos.symbol)}
-                            className="cursor-pointer underline-offset-4 hover:underline"
+                            className="cursor-pointer underline-offset-4 hover:underline font-semibold"
                           >
                             {pos.symbol}
                           </button>
                         </TableCell>
                         <TableCell className="px-3 py-2">
-                          <Badge variant={isShort ? "negative" : "positive"} className="h-5 px-1.5 font-mono text-[10px]">
+                          {/* <Badge variant={isShort ? "negative" : "positive"} className="h-5 px-1.5 font-mono text-[10px]">
                             {pos.side || "LONG"} {pos.leverage || 1}x
-                          </Badge>
+                          </Badge> */}
+                          <span className={cn("text-xs font-medium", isShort ? "text-negative" : "text-positive")}>{pos.side || "LONG"} {pos.leverage || 1}x</span>
                         </TableCell>
                         <TableCell className="px-3 py-2 text-right">
                           <div>{formatQty(pos.qty)}</div>
@@ -191,14 +189,14 @@ export const ActivityTabs = memo(function ActivityTabs() {
                         <TableCell className="px-3 py-2 text-right">
                           ${formatPrice(pos.mark_price)}
                         </TableCell>
-                        <TableCell className="px-3 py-2 text-right font-medium text-warning">
+                        <TableCell className="px-3 py-2 text-right font-medium">
                           {pos.liquidation_price ? `$${formatPrice(pos.liquidation_price)}` : "--"}
                         </TableCell>
                         <TableCell className="px-3 py-2 text-right text-[10px]">
-                          <div className="text-positive">
+                          <div className="text-muted-foreground">
                             {pos.take_profit_price ? `TP $${formatPrice(pos.take_profit_price)}` : "TP --"}
                           </div>
-                          <div className="text-negative">
+                          <div className="text-muted-foreground">
                             {pos.stop_loss_price ? `SL $${formatPrice(pos.stop_loss_price)}` : "SL --"}
                           </div>
                         </TableCell>
@@ -212,7 +210,7 @@ export const ActivityTabs = memo(function ActivityTabs() {
                         </TableCell>
                         <TableCell className="px-3 py-2 text-right">
                           <Button
-                            variant="outline"
+                            variant="ghost"
                             size="xs"
                             disabled={closingSymbol === pos.symbol}
                             onClick={() => void closePosition(pos.symbol, 1.0)}

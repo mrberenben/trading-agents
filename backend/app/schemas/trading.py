@@ -229,7 +229,7 @@ class CreateRunRequest(BaseModel):
     timeframe: str = "5m"
     model_version_id: int | None = None
     thinking_enabled: bool = False
-    initial_capital: float = Field(default=10_000.0, gt=0.0)
+    initial_capital: float = Field(default=100.0, gt=0.0)
     risk_control_enabled: bool = True
     risk_profile: RiskProfile = RiskProfile.BALANCED
     leverage: int = Field(default=25, ge=5, le=100)
@@ -419,7 +419,7 @@ class AgentStartRequest(BaseModel):
     decision_interval_sec: int = Field(default=60, ge=2, le=3600)
     model_version_id: int | None = None
     thinking_enabled: bool = False
-    initial_capital: float = Field(default=10_000.0, gt=0.0)
+    initial_capital: float = Field(default=100.0, gt=0.0)
     risk_control_enabled: bool = True
     risk_profile: RiskProfile = RiskProfile.BALANCED
     leverage: int = Field(default=25, ge=5, le=100)

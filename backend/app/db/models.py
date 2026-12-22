@@ -51,7 +51,7 @@ class Run(Base):
         ForeignKey("model_versions.id"), nullable=True
     )
     thinking_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    initial_capital: Mapped[float] = mapped_column(Float, nullable=False, default=10_000.0)
+    initial_capital: Mapped[float] = mapped_column(Float, nullable=False, default=100.0)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="RUNNING")
     feed_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="live")
     risk_control_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
