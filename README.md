@@ -12,13 +12,18 @@
 
 Model weights and datasets are excluded from Git to keep the repository lightweight (~2.4 MB). Pre-trained LoRA weights are hosted on Hugging Face under **Apache-2.0**:
 
-| Artifact | Hugging Face Repo | Base Model | Size | License |
-| :--- | :--- | :--- | ---: | :--- |
-| Perpetual DPO LoRA Adapter | [`mrberenben/qwen3-0.6b-perp-dpo-v1`](https://huggingface.co/mrberenben/qwen3-0.6b-perp-dpo-v1) | [`Qwen/Qwen3-0.6B`](https://huggingface.co/Qwen/Qwen3-0.6B) | ~49 MB | Apache-2.0 |
+| Artifact | Hugging Face Repo | Base Model | Size | License | Notes |
+| :--- | :--- | :--- | ---: | :--- | :--- |
+| **Perpetual SFT LoRA (Recommended)** | [`mrberenben/qwen3-0.6b-perp-sft-v2`](https://huggingface.co/mrberenben/qwen3-0.6b-perp-sft-v2) | [`Qwen/Qwen3-0.6B`](https://huggingface.co/Qwen/Qwen3-0.6B) | ~49 MB | Apache-2.0 | Balanced L/S, `52.6%` WR, `1.03` PF |
+| Perpetual DPO LoRA (v1 Baseline) | [`mrberenben/qwen3-0.6b-perp-dpo-v1`](https://huggingface.co/mrberenben/qwen3-0.6b-perp-dpo-v1) | [`Qwen/Qwen3-0.6B`](https://huggingface.co/Qwen/Qwen3-0.6B) | ~49 MB | Apache-2.0 | Early DPO preference baseline |
 
 ### Download into the App (1 Command)
 
 ```bash
+# Recommended balanced SFT checkpoint
+hf download mrberenben/qwen3-0.6b-perp-sft-v2 --local-dir artifacts/adapters/qwen3-0.6b-perp-sft-v2
+
+# Optional: v1 DPO checkpoint
 hf download mrberenben/qwen3-0.6b-perp-dpo-v1 --local-dir artifacts/adapters/qwen3-0.6b-perp-dpo-v1
 ```
 
@@ -129,13 +134,13 @@ pnpm install
 cd ..
 ```
 
-### 4. Download the Pre-Trained Adapter from Hugging Face
+### 4. Download Pre-Trained Adapter(s) from Hugging Face
 
 ```bash
-hf download mrberenben/qwen3-0.6b-perp-dpo-v1 --local-dir artifacts/adapters/qwen3-0.6b-perp-dpo-v1
+hf download mrberenben/qwen3-0.6b-perp-sft-v2 --local-dir artifacts/adapters/qwen3-0.6b-perp-sft-v2
 ```
 
-*(Optional: you can skip this step to start with base `Qwen/Qwen3-0.6B` only, or train your own LoRA + LightGBM models below.)*
+*(Optionally also download `mrberenben/qwen3-0.6b-perp-dpo-v1`, skip this step to start with base `Qwen/Qwen3-0.6B` only, or train your own LoRA + LightGBM models below.)*
 
 ### 5. Launch the App
 
@@ -165,7 +170,7 @@ Once running:
 ## Using the Workstation
 
 1. **Select Market & Timeframe**: Use the top-left market selector dropdown (`BTCUSDT`, `ETHUSDT`, `SOLUSDT`, `BNBUSDT`) and chart interval controls (`1m`, `5m`, `15m`, `1h`).
-2. **Choose Model Checkpoint**: Open the **Models** modal in the top bar to switch between `qwen3-0.6b-base` and any discovered LoRA adapter (such as `qwen3-0.6b-perp-dpo-v1`), inspect backtest metrics, or trigger retraining.
+2. **Choose Model Checkpoint**: Open the **Models** modal in the top bar to switch between `qwen3-0.6b-base` and any discovered LoRA adapter (such as `qwen3-0.6b-perp-sft-v2` or `qwen3-0.6b-perp-dpo-v1`), inspect backtest metrics, or trigger retraining.
 3. **Configure Agent**:
    - Set **Decision Interval** (e.g. `15s`–`60s`) and toggle **`<think>` Reasoning** on/off.
    - Toggle **Risk Control** on to pick a leverage/TP/SL risk preset via the slider, or turn it off to let the model choose within hard guardrails.
@@ -236,7 +241,7 @@ Evaluated on a held-out 180-bar (`5m`, decision stride `2`, `$10,000` initial ca
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `buy_and_hold` (1x spot ref) | 100.0% | 0 | 0 | — | — | -1.75% | 2.41% | — |
 | `lgbm_alpha_baseline` | 100.0% | 0 | 16 (0 / 16) | 62.50% | 0.74 | -8.76% | 14.24% | <1 ms |
-| `qwen3-0.6b-perp-sft-v2` (local) | **100.0%** | **0** | 19 (5 / 15) | 52.63% | **1.03** | -3.23% | 10.37% | ~2.03 s (`16.8 tok/s`) |
+| `qwen3-0.6b-perp-sft-v2` ([HF](https://huggingface.co/mrberenben/qwen3-0.6b-perp-sft-v2)) | **100.0%** | **0** | 19 (5 / 15) | 52.63% | **1.03** | -3.23% | 10.37% | ~2.03 s (`16.8 tok/s`) |
 | `qwen3-0.6b-perp-dpo-v1` ([HF](https://huggingface.co/mrberenben/qwen3-0.6b-perp-dpo-v1)) | **100.0%** | **0** | 47 (0 / 47) | 27.66% | 0.54 | -17.77% | 18.99% | ~2.28 s (`17.7 tok/s`) |
 
 > [!NOTE]
@@ -296,4 +301,4 @@ cd frontend && pnpm run lint && pnpm run build
 
 ## License
 
-This repository and the pre-trained Hugging Face model weights ([`mrberenben/qwen3-0.6b-perp-dpo-v1`](https://huggingface.co/mrberenben/qwen3-0.6b-perp-dpo-v1)) are released under the **Apache License 2.0** — see [LICENSE](LICENSE) for details (matching the upstream [`Qwen/Qwen3-0.6B`](https://huggingface.co/Qwen/Qwen3-0.6B) base model). Provided **"AS IS"** without warranty of any kind.
+This repository and the pre-trained Hugging Face model weights ([`mrberenben/qwen3-0.6b-perp-sft-v2`](https://huggingface.co/mrberenben/qwen3-0.6b-perp-sft-v2), [`mrberenben/qwen3-0.6b-perp-dpo-v1`](https://huggingface.co/mrberenben/qwen3-0.6b-perp-dpo-v1)) are released under the **Apache License 2.0** — see [LICENSE](LICENSE) for details (matching the upstream [`Qwen/Qwen3-0.6B`](https://huggingface.co/Qwen/Qwen3-0.6B) base model). Provided **"AS IS"** without warranty of any kind.
