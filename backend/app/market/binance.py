@@ -135,6 +135,10 @@ class BinanceMarketDataProvider:
         self._filters: dict[str, SymbolFilters] = {}
         self._tickers: dict[str, TickerData] = {}
         self._orderbooks: dict[str, OrderBookSnapshot] = {}
+        self._candles: dict[tuple[str, str], list[Candle]] = {}
+        self._candle_cache_updated_at: dict[tuple[str, str], float] = {}
+        self._max_cached_candles: int = 1000
+        self._candle_cache_ttl_sec: float = 30.0
         self._last_ob_emit: dict[str, float] = {}
         self._last_ticker_emit: dict[str, float] = {}
 
@@ -342,14 +346,42 @@ class BinanceMarketDataProvider:
             )
         return summaries
 
+    def _upsert_cached_candle(self, candle: Candle) -> None:
+        """Update an already-bootstrapped rolling candle buffer from a live WS kline event."""
+        key = (candle.symbol.upper(), candle.interval)
+        buf = self._candles.get(key)
+        if not buf:
+            return
+        last = buf[-1]
+        if candle.open_time_ms == last.open_time_ms:
+            buf[-1] = candle
+        elif candle.open_time_ms > last.open_time_ms:
+            buf.append(candle)
+            if len(buf) > self._max_cached_candles:
+                del buf[: len(buf) - self._max_cached_candles]
+        self._candle_cache_updated_at[key] = time.monotonic()
+
     async def get_candles(
         self, symbol: str, interval: str = "1m", limit: int = 300
     ) -> list[Candle]:
-        """Fetch chronological OHLCV klines via GET /api/v3/klines."""
+        """Return WS-synced cached klines when fresh, otherwise bootstrap via GET /api/v3/klines."""
         sym = symbol.upper()
         if interval not in SUPPORTED_INTERVALS:
             raise ValueError(f"Unsupported Binance kline interval: {interval}")
         clamped_limit = max(1, min(1000, int(limit)))
+
+        key = (sym, interval)
+        cached = self._candles.get(key)
+        stream_name = f"{sym.lower()}@kline_{interval}"
+        last_updated = self._candle_cache_updated_at.get(key, 0.0)
+        if (
+            cached is not None
+            and len(cached) >= clamped_limit
+            and stream_name in self._active_streams
+            and (time.monotonic() - last_updated) <= self._candle_cache_ttl_sec
+        ):
+            return list(cached[-clamped_limit:])
+
         rows = await self._rest_get(
             "/api/v3/klines",
             params={"symbol": sym, "interval": interval, "limit": clamped_limit},
@@ -374,6 +406,9 @@ class BinanceMarketDataProvider:
                     is_closed=close_time <= now_ms,
                 )
             )
+        if candles:
+            self._candles[key] = list(candles[-self._max_cached_candles :])
+            self._candle_cache_updated_at[key] = time.monotonic()
         return candles
 
     async def get_orderbook(self, symbol: str, depth: int = 20) -> OrderBookSnapshot:
@@ -497,6 +532,7 @@ class BinanceMarketDataProvider:
                 logger.warning("Binance WS disconnected (%s); reconnecting...", exc)
             finally:
                 self._active_ws = None
+                self._candle_cache_updated_at.clear()
 
             if self._stop_event.is_set():
                 break
@@ -556,6 +592,7 @@ class BinanceMarketDataProvider:
                 taker_buy_base_vol=float(k.get("V", 0.0)),
                 is_closed=bool(k.get("x", False)),
             )
+            self._upsert_cached_candle(candle)
             await self._emit(
                 MarketEvent(
                     event_type="market.kline",

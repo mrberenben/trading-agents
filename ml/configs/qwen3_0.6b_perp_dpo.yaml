@@ -1,0 +1,48 @@
+# Contrastive LoRA DPO Configuration for Leveraged Perpetual Qwen/Qwen3-0.6B (Windows 11 + 4 GiB VRAM)
+checkpoint_name: qwen3-0.6b-perp-dpo-v1
+base_model: Qwen/Qwen3-0.6B
+base_adapter_path: artifacts/adapters/qwen3-0.6b-perp-sft-v1
+training_type: dpo
+
+train_file: data/datasets/perp_sft_v1/dpo_train.jsonl
+val_file: data/datasets/perp_sft_v1/dpo_val.jsonl
+output_dir: artifacts/adapters/qwen3-0.6b-perp-dpo-v1
+
+enable_thinking: false
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: none
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+training:
+  beta: 0.1
+  loss_type: sigmoid
+  num_train_epochs: 1.0
+  max_steps: 16
+  per_device_train_batch_size: 1
+  per_device_eval_batch_size: 1
+  gradient_accumulation_steps: 4
+  learning_rate: 6.0e-5
+  weight_decay: 0.01
+  warmup_ratio: 0.10
+  lr_scheduler_type: cosine
+  max_length: 640
+  bf16: true
+  fp16: false
+  gradient_checkpointing: true
+  logging_steps: 4
+  eval_strategy: "no"
+  save_strategy: "no"
+  optim: adamw_torch
+  dataloader_num_workers: 0
+  seed: 42

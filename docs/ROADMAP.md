@@ -59,11 +59,11 @@ Execute milestones strictly in order. Each milestone must pass its **Done Criter
 
 ## M4 — Historical Dataset, Offline Backtester & LoRA SFT Training (v1)
 **Goal**: Train `Qwen3-0.6B` on historical crypto data and measure performance against baselines.
-- [ ] Implement `ml/data/fetch_ohlcv.py` (paginate `GET https://data-api.binance.vision/api/v3/klines` with `limit=1000`, `startTime` cursor, and `X-MBX-USED-WEIGHT-1M`/`429` backoff to save multi-symbol `5m`/`15m` Parquet history).
-- [ ] Implement `ml/data/build_sft_dataset.py` (chronological 70/15/15 split, fee-aware triple-barrier oracle labeling, class balancing, ChatML JSONL).
-- [ ] Implement `ml/training/train_sft.py` (LoRA `bf16` SFT via `peft` + `trl`) saving `artifacts/adapters/qwen3-0.6b-sft-v1/`.
-- [ ] Implement `ml/eval/backtest.py` comparing `sft-v1` vs Base `Qwen3-0.6B` vs Buy & Hold vs EMA Crossover on held-out test slice.
-- [ ] Register `sft-v1` in `model_versions` so it is selectable in the UI.
+- [x] Implement `ml/data/fetch_ohlcv.py` (paginate `GET https://data-api.binance.vision/api/v3/klines` with `limit=1000`, `startTime` cursor, and `X-MBX-USED-WEIGHT-1M`/`429` backoff to save multi-symbol `5m`/`15m` Parquet history).
+- [x] Implement `ml/data/build_sft_dataset.py` (chronological 70/15/15 split, fee-aware triple-barrier oracle labeling, class balancing, ChatML JSONL).
+- [x] Implement `ml/training/train_sft.py` (LoRA `bf16` SFT via `peft` + `trl`) saving `artifacts/adapters/qwen3-0.6b-sft-v1/`.
+- [x] Implement `ml/eval/backtest.py` comparing `sft-v1` vs Base `Qwen3-0.6B` vs Buy & Hold vs EMA Crossover on held-out test slice.
+- [x] Register `sft-v1` in `model_versions` so it is selectable in the UI.
 
 **Done Criteria**:
 - Training completes cleanly on local CUDA GPU and saves adapter + evaluation report JSON.
@@ -73,10 +73,10 @@ Execute milestones strictly in order. Each milestone must pass its **Done Criter
 
 ## M5 — Self-Improvement Retraining Loop (Train Again from Sim History)
 **Goal**: Turn logged simulation decisions & PnL outcomes into improved checkpoints.
-- [ ] Implement `ml/data/export_sim_logs.py`: score logged decisions by realized/horizon net PnL and generate Filtered SFT (with replay mix) and DPO preference datasets.
-- [ ] Implement `ml/training/train_dpo.py` and unified `retrain_from_logs` CLI runner.
-- [ ] Add backend `/training/retrain` subprocess runner + job status polling (pauses live GPU inference during training to avoid VRAM contention).
-- [ ] Add UI `ModelModal` to view checkpoint metrics (Return, Sharpe, Drawdown, Win Rate), trigger retraining from selected runs, and switch active adapter.
+- [x] Implement `ml/data/export_sim_logs.py`: score logged decisions by realized/horizon net PnL and generate Filtered SFT (with replay mix) and DPO preference datasets.
+- [x] Implement `ml/training/train_dpo.py` and unified `retrain_from_logs` CLI runner.
+- [x] Add backend `/training/retrain` subprocess runner + job status polling (pauses live GPU inference during training to avoid VRAM contention).
+- [x] Add UI `ModelModal` to view checkpoint metrics (Return, Sharpe, Drawdown, Win Rate), trigger retraining from selected runs, and switch active adapter.
 
 **Done Criteria**:
 - User can accumulate simulated trades, click **Retrain** (or run CLI), produce `v2` LoRA checkpoint, view its backtest report vs `v1`, and activate it for live paper trading.
@@ -85,10 +85,10 @@ Execute milestones strictly in order. Each milestone must pass its **Done Criter
 
 ## M6 — Polish, Robustness & Educational Telemetry
 **Goal**: Make the system enjoyable and insightful for ML experimentation.
-- [ ] Add Equity Curve vs Buy-and-Hold overlay chart in UI.
-- [ ] Add Historical Replay Mode selector in UI (replay past volatile days at 10x–60x speed to watch the AI trade fast).
-- [ ] Support simulated Limit Orders (open orders resting in order book until live price crosses them).
-- [ ] Add export button (CSV/JSONL) for trade history & decision logs.
+- [x] Add Equity Curve vs Buy-and-Hold overlay chart in UI.
+- [x] Add Historical Replay Mode selector in UI (replay past volatile days at 10x–60x speed to watch the AI trade fast).
+- [x] Support simulated Limit Orders (open orders resting in order book until live price crosses them).
+- [x] Add export button (CSV/JSONL) for trade history & decision logs.
 
 **Done Criteria**:
 - Full replay mode + live mode + retraining loop all verified end-to-end with documentation up to date.

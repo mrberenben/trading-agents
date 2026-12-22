@@ -213,3 +213,123 @@ async def test_combined_ws_streams_parsing_and_server_shutdown() -> None:
     )
     assert rotate_shutdown is True
     await provider.stop()
+
+
+async def test_candle_cache_serves_from_memory_and_updates_from_ws() -> None:
+    """After REST bootstrap, get_candles serves from WS-synced cache with zero extra REST calls."""
+    kline_rest_calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal kline_rest_calls
+        if request.url.path == "/api/v3/klines":
+            kline_rest_calls += 1
+            return httpx.Response(
+                200,
+                json=[
+                    [
+                        1730000000000,
+                        "84000.0",
+                        "84050.0",
+                        "83990.0",
+                        "84020.0",
+                        "10.0",
+                        1730000059999,
+                        "840200.0",
+                        50,
+                        "5.0",
+                        "420100.0",
+                        "0",
+                    ],
+                    [
+                        1730000060000,
+                        "84020.0",
+                        "84080.0",
+                        "84010.0",
+                        "84060.0",
+                        "12.0",
+                        1730000119999,
+                        "1008720.0",
+                        60,
+                        "6.0",
+                        "504360.0",
+                        "0",
+                    ],
+                ],
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    async with httpx.AsyncClient(
+        base_url="https://data-api.binance.vision", transport=transport
+    ) as client:
+        provider = BinanceMarketDataProvider(
+            symbols=["BTCUSDT"], default_kline_interval="1m", http_client=client
+        )
+
+        # First call bootstraps from REST
+        c1 = await provider.get_candles("BTCUSDT", interval="1m", limit=2)
+        assert kline_rest_calls == 1
+        assert len(c1) == 2
+        assert c1[-1].close == 84060.0
+
+        # Live WS kline updates the latest bar in-place, then appends a new bar
+        await provider.handle_ws_message(
+            json.dumps(
+                {
+                    "stream": "btcusdt@kline_1m",
+                    "data": {
+                        "e": "kline",
+                        "E": 1730000100000,
+                        "s": "BTCUSDT",
+                        "k": {
+                            "t": 1730000060000,
+                            "T": 1730000119999,
+                            "s": "BTCUSDT",
+                            "i": "1m",
+                            "o": "84020.0",
+                            "h": "84110.0",
+                            "l": "84010.0",
+                            "c": "84095.0",
+                            "v": "15.5",
+                            "q": "1303472.5",
+                            "V": "8.0",
+                            "x": True,
+                        },
+                    },
+                }
+            )
+        )
+        await provider.handle_ws_message(
+            json.dumps(
+                {
+                    "stream": "btcusdt@kline_1m",
+                    "data": {
+                        "e": "kline",
+                        "E": 1730000130000,
+                        "s": "BTCUSDT",
+                        "k": {
+                            "t": 1730000120000,
+                            "T": 1730000179999,
+                            "s": "BTCUSDT",
+                            "i": "1m",
+                            "o": "84095.0",
+                            "h": "84150.0",
+                            "l": "84090.0",
+                            "c": "84140.0",
+                            "v": "4.2",
+                            "q": "353388.0",
+                            "V": "2.5",
+                            "x": False,
+                        },
+                    },
+                }
+            )
+        )
+
+        # Second call returns the WS-updated cache with ZERO extra REST calls
+        c2 = await provider.get_candles("BTCUSDT", interval="1m", limit=2)
+        assert kline_rest_calls == 1
+        assert len(c2) == 2
+        assert c2[0].close == 84095.0
+        assert c2[1].open_time_ms == 1730000120000
+        assert c2[1].close == 84140.0

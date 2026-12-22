@@ -1,0 +1,52 @@
+# LoRA SFT Configuration for Qwen/Qwen3-0.6B (Windows 11 + CUDA Native, 4+ GiB VRAM)
+checkpoint_name: qwen3-0.6b-sft-v1
+base_model: Qwen/Qwen3-0.6B
+training_type: sft
+
+# Dataset & output paths (resolved relative to repo root if not absolute)
+train_file: data/datasets/sft_v1/train.jsonl
+val_file: data/datasets/sft_v1/val.jsonl
+output_dir: artifacts/adapters/qwen3-0.6b-sft-v1
+
+# Chat template behavior (matches default fast live inference mode)
+enable_thinking: false
+
+# LoRA hyperparameters (docs/ML_PIPELINE.md Section 4 Step C)
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: none
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+# Training hyperparameters (tuned for GTX 1650 SUPER 4 GiB VRAM + bf16)
+training:
+  num_train_epochs: 2
+  max_steps: -1
+  per_device_train_batch_size: 1
+  per_device_eval_batch_size: 1
+  gradient_accumulation_steps: 16
+  learning_rate: 2.0e-4
+  weight_decay: 0.01
+  warmup_ratio: 0.05
+  lr_scheduler_type: cosine
+  max_length: 640
+  bf16: true
+  fp16: false
+  gradient_checkpointing: true
+  completion_only_loss: true
+  packing: false
+  logging_steps: 10
+  eval_strategy: epoch
+  save_strategy: epoch
+  save_total_limit: 2
+  optim: adamw_torch
+  dataloader_num_workers: 0
+  seed: 42

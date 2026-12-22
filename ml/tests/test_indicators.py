@@ -180,3 +180,42 @@ def test_compact_state_schema_and_token_budget() -> None:
     assert messages[0]["role"] == "system"
     assert messages[1]["role"] == "user"
     assert raw_json in messages[1]["content"]
+
+
+def test_build_trading_state_leveraged_portfolio_risk_and_optional_derivatives() -> None:
+    """Leveraged portfolio, risk_config, and optional derivatives hook stay under 380 tokens."""
+    df = _synthetic_ohlcv(80, seed=99)
+    state = build_trading_state(
+        symbol="BTCUSDT",
+        timeframe="1m",
+        candles=df,
+        portfolio={
+            "cash_pct": 0.75,
+            "margin_pct": 0.25,
+            "side": "LONG",
+            "leverage": 25,
+            "roe_pct": 8.5,
+            "liq_dist_pct": 3.6,
+            "bars_in_position": 2,
+            "last_action": "OPEN_LONG",
+        },
+        risk_config={"managed": True, "profile": "BALANCED", "leverage": 25},
+        derivatives=None,
+    )
+    assert "derivatives" not in state
+    assert state["portfolio"]["side"] == "LONG"
+    assert state["portfolio"]["leverage"] == 25
+    assert state["portfolio"]["position_pct"] == 0.25
+    assert state["portfolio"]["unrealized_pnl_pct"] == 8.5
+    assert state["portfolio"]["liq_dist_pct"] == 3.6
+    assert state["risk"]["managed"] is True
+    assert state["risk"]["profile"] == "BALANCED"
+    assert estimate_token_count(serialize_state(state)) < 380
+
+    state_with_deriv = build_trading_state(
+        symbol="BTCUSDT",
+        timeframe="1m",
+        candles=df,
+        derivatives={"liq_heatmap_bias": 0.62, "open_interest_chg_pct": 1.4},
+    )
+    assert state_with_deriv["derivatives"]["liq_heatmap_bias"] == 0.62

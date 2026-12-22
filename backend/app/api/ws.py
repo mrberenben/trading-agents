@@ -142,13 +142,13 @@ async def websocket_stream(
     """Live WebSocket stream pushing market.ticker, market.kline, market.orderbook, and sim.*."""
     hub: WebSocketHub = websocket.app.state.ws_hub
     runtime = websocket.app.state.runtime
-    provider = runtime.market_provider
 
     clean_symbol = symbol.upper()
     clean_interval = interval if interval in SUPPORTED_INTERVALS else "1m"
 
     sub = await hub.connect(websocket, symbol=clean_symbol, interval=clean_interval)
     try:
+        provider = runtime.market_provider
         with contextlib.suppress(Exception):
             await provider.ensure_kline_stream(clean_symbol, clean_interval)
 
@@ -183,6 +183,7 @@ async def websocket_stream(
             if msg_type == "ping":
                 await hub.send_envelope(sub, "pong", {})
             elif msg_type == "subscribe":
+                cur_provider = runtime.market_provider
                 new_sym = str(msg.get("symbol") or sub.symbol).upper()
                 new_iv = str(msg.get("interval") or sub.interval)
                 if new_iv not in SUPPORTED_INTERVALS:
@@ -190,8 +191,8 @@ async def websocket_stream(
                 sub.symbol = new_sym
                 sub.interval = new_iv
                 with contextlib.suppress(Exception):
-                    await provider.ensure_kline_stream(new_sym, new_iv)
-                new_ticker = provider.get_latest_ticker(new_sym)
+                    await cur_provider.ensure_kline_stream(new_sym, new_iv)
+                new_ticker = cur_provider.get_latest_ticker(new_sym)
                 if new_ticker is not None:
                     await hub.send_envelope(
                         sub,
@@ -200,7 +201,7 @@ async def websocket_stream(
                         ts_ms=new_ticker.timestamp_ms,
                     )
                 with contextlib.suppress(Exception):
-                    new_ob = await provider.get_orderbook(new_sym, depth=20)
+                    new_ob = await cur_provider.get_orderbook(new_sym, depth=20)
                     if new_ob.bids or new_ob.asks:
                         await hub.send_envelope(
                             sub,

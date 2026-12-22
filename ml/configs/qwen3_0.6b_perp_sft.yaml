@@ -1,0 +1,49 @@
+# LoRA SFT Configuration for Leveraged Perpetual Qwen/Qwen3-0.6B (Windows 11 + GTX 1650 SUPER 4 GiB)
+checkpoint_name: qwen3-0.6b-perp-sft-v1
+base_model: Qwen/Qwen3-0.6B
+training_type: sft
+
+train_file: data/datasets/perp_sft_v1/train.jsonl
+val_file: data/datasets/perp_sft_v1/val.jsonl
+output_dir: artifacts/adapters/qwen3-0.6b-perp-sft-v1
+
+# Fallback when row lacks per-row enable_thinking (mixed 60% fast / 40% <=24w <think> is set per row)
+enable_thinking: false
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: none
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+training:
+  num_train_epochs: 1.0
+  max_steps: 36
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 4
+  learning_rate: 2.5e-4
+  weight_decay: 0.01
+  warmup_ratio: 0.08
+  lr_scheduler_type: cosine
+  max_length: 640
+  bf16: true
+  fp16: false
+  gradient_checkpointing: true
+  completion_only_loss: true
+  packing: false
+  logging_steps: 6
+  eval_strategy: "no"
+  save_strategy: "no"
+  save_total_limit: 1
+  optim: adamw_torch
+  dataloader_num_workers: 0
+  seed: 42

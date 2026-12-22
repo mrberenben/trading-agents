@@ -161,17 +161,19 @@ async def test_runner_executes_buy_logs_think_and_handles_malformed_json(tmp_pat
             thinking_enabled=True,
             initial_capital=10_000.0,
             status="RUNNING",
+            feed_mode="replay",
         )
         session.add(run)
         await session.commit()
         await session.refresh(run)
         run_id = run.id
 
-    # Step 1: BUY with <think>
+    # Step 1: BUY normalized to OPEN_LONG with <think>
     d1 = await runner.run_once(run_id)
     assert d1 is not None
-    assert d1.action == "BUY"
+    assert d1.action == "OPEN_LONG"
     assert d1.valid_json is True
+    assert d1.leverage == 25
     assert d1.thinking_text == "EMA9 above EMA21 with healthy RSI 58."
     assert d1.executed_order_id is not None
 
@@ -191,10 +193,10 @@ async def test_runner_executes_buy_logs_think_and_handles_malformed_json(tmp_pat
     assert d3.thinking_text == "Still thinking about volatility and spread..."
     assert d3.executed_order_id is None
 
-    # Step 4: Cooldown elapsed (2 HOLD bars since BUY), SELL executes
+    # Step 4: SELL while LONG normalizes cleanly to CLOSE
     d4 = await runner.run_once(run_id)
     assert d4 is not None
-    assert d4.action == "SELL"
+    assert d4.action == "CLOSE"
     assert d4.valid_json is True
     assert d4.executed_order_id is not None
 
@@ -237,6 +239,7 @@ async def test_runner_single_inference_lock_serializes_calls(tmp_path: Path) -> 
             thinking_enabled=False,
             initial_capital=10_000.0,
             status="RUNNING",
+            feed_mode="replay",
         )
         session.add(run)
         await session.commit()
@@ -324,10 +327,37 @@ def test_agent_start_streams_autonomous_decisions_via_api_and_ws(
             time.sleep(0.05)
 
         assert len(decisions) >= 1
-        assert decisions[0]["action"] == "BUY"
+        assert decisions[0]["action"] == "OPEN_LONG"
         assert decisions[0]["valid_json"] is True
+        assert decisions[0]["leverage"] == 25
         assert decisions[0]["thinking_text"] == "Testing live autonomous tick."
         assert decisions[0]["executed_order_id"] is not None
+
+        # Live config update applies interval, thinking, risk toggle, and slider immediately
+        cfg_resp = client.patch(
+            "/api/v1/agent/config",
+            json={
+                "decision_interval_sec": 15,
+                "thinking_enabled": False,
+                "risk_profile": "HIGH_RISK",
+                "leverage": 50,
+            },
+        )
+        assert cfg_resp.status_code == 200
+        cfg_body = cfg_resp.json()
+        assert cfg_body["decision_interval_sec"] == 15
+        assert cfg_body["run"]["id"] == run_id
+        assert cfg_body["run"]["thinking_enabled"] is False
+        assert cfg_body["run"]["risk_profile"] == "HIGH_RISK"
+        assert cfg_body["run"]["leverage"] == 50
+
+        # Toggle Risk Control OFF (AI Full Control) live
+        off_resp = client.patch(
+            "/api/v1/agent/config",
+            json={"risk_control_enabled": False},
+        )
+        assert off_resp.status_code == 200
+        assert off_resp.json()["run"]["risk_control_enabled"] is False
 
         stop_resp = client.post("/api/v1/agent/stop")
         assert stop_resp.status_code == 200

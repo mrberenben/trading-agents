@@ -16,6 +16,7 @@ class ModelOutput:
     content_text: str
     latency_ms: float
     tokens_generated: int
+    tokens_per_sec: float = 0.0
     prompt_text: str = ""
     model_name: str = ""
     adapter_path: str | None = None

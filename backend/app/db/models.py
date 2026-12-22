@@ -53,6 +53,12 @@ class Run(Base):
     thinking_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     initial_capital: Mapped[float] = mapped_column(Float, nullable=False, default=10_000.0)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="RUNNING")
+    feed_mode: Mapped[str] = mapped_column(String(16), nullable=False, default="live")
+    risk_control_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    risk_profile: Mapped[str] = mapped_column(String(32), nullable=False, default="BALANCED")
+    leverage: Mapped[int] = mapped_column(Integer, nullable=False, default=25)
+    tp_price_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sl_price_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
     )
@@ -85,11 +91,16 @@ class Order(Base):
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"), nullable=False, index=True)
     symbol: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     side: Mapped[str] = mapped_column(String(16), nullable=False)
+    position_side: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    leverage: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    reduce_only: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     order_type: Mapped[str] = mapped_column(String(16), nullable=False, default="MARKET")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="OPEN")
     requested_qty: Mapped[float] = mapped_column(Float, nullable=False)
     filled_qty: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     limit_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    take_profit_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    stop_loss_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     avg_fill_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     fee_usdt: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     reject_reason: Mapped[str | None] = mapped_column(String(256), nullable=True)
@@ -119,6 +130,9 @@ class Decision(Base):
     raw_output: Mapped[str] = mapped_column(Text, nullable=False)
     action: Mapped[str] = mapped_column(String(16), nullable=False)
     size_pct: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    leverage: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    tp_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
+    sl_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
     confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     valid_json: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     latency_ms: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
@@ -140,6 +154,9 @@ class Trade(Base):
     order_id: Mapped[int] = mapped_column(ForeignKey("orders.id"), nullable=False, index=True)
     symbol: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     side: Mapped[str] = mapped_column(String(16), nullable=False)
+    position_side: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    leverage: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    margin_released: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     qty: Mapped[float] = mapped_column(Float, nullable=False)
     price: Mapped[float] = mapped_column(Float, nullable=False)
     fee_usdt: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
@@ -153,14 +170,20 @@ class Trade(Base):
 
 
 class Position(Base):
-    """Current spot holdings per active simulation run."""
+    """Current isolated-margin perpetual position per active simulation run."""
 
     __tablename__ = "positions"
 
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id"), primary_key=True)
     symbol: Mapped[str] = mapped_column(String(32), primary_key=True)
+    side: Mapped[str] = mapped_column(String(16), nullable=False, default="LONG")
     qty: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     avg_entry_price: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    leverage: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    margin_used: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    liquidation_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    take_profit_price: Mapped[float | None] = mapped_column(Float, nullable=True)
+    stop_loss_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow, onupdate=_utcnow
     )

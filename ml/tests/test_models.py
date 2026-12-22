@@ -9,7 +9,12 @@ import pytest
 import torch
 
 from ml.models import qwen3 as qwen3_mod
-from ml.models.qwen3 import Qwen3TradingModel, _strip_end_tokens, extract_thinking
+from ml.models.qwen3 import (
+    Qwen3TradingModel,
+    _JsonBraceTracker,
+    _strip_end_tokens,
+    extract_thinking,
+)
 from ml.models.registry import create_model, discover_adapters, resolve_model_class
 
 
@@ -150,3 +155,15 @@ def test_registry_resolution_and_adapter_discovery(tmp_path: Path) -> None:
     found = discover_adapters(tmp_path)
     assert len(found) == 1
     assert found[0]["name"] == "qwen3-0.6b-sft-v1"
+
+
+def test_json_brace_tracker_handles_strings_escapes_and_early_stop() -> None:
+    """_JsonBraceTracker stops cleanly on the closing brace while ignoring braces inside strings."""
+    tracker = _JsonBraceTracker()
+    assert not tracker.feed("  ")
+    assert not tracker.feed('{"action":"BUY","reason":"price {87000} \\"ok\\"')
+    assert tracker.started
+    assert not tracker.complete
+    assert not tracker.feed('","size_pct":0.25')
+    assert tracker.feed("} trailing text")
+    assert tracker.complete

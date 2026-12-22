@@ -1,15 +1,23 @@
 import type {
+  AgentConfigUpdateRequest,
   AgentStartRequest,
   AgentStatusOut,
   Candle,
   DecisionOut,
+  EquitySnapshotOut,
+  MarketModeStatus,
   MarketSummary,
   ModelVersionOut,
   OrderBookSnapshot,
   OrderOut,
   PaginatedResponse,
   PlaceOrderRequest,
+  ReplayControlRequest,
+  RetrainRequest,
+  RunOut,
+  SwitchMarketModeRequest,
   TradeOut,
+  TrainingJobOut,
 } from "./types";
 
 const API_BASE =
@@ -52,6 +60,21 @@ export const api = {
       `/markets/${encodeURIComponent(symbol)}/orderbook?depth=${depth}`,
     ),
 
+  getMarketMode: (symbol = "BTCUSDT") =>
+    request<MarketModeStatus>(`/markets/mode?symbol=${encodeURIComponent(symbol)}`),
+
+  switchMarketMode: (payload: SwitchMarketModeRequest) =>
+    request<MarketModeStatus>("/markets/mode", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  controlReplay: (payload: ReplayControlRequest) =>
+    request<MarketModeStatus>("/markets/replay/control", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
   getModels: () => request<ModelVersionOut[]>("/models"),
 
   activateModel: (modelVersionId: number) =>
@@ -61,6 +84,12 @@ export const api = {
     }),
 
   getAgentStatus: () => request<AgentStatusOut>("/agent/status"),
+
+  updateAgentConfig: (payload: AgentConfigUpdateRequest) =>
+    request<AgentStatusOut>("/agent/config", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
 
   startAgent: (payload: AgentStartRequest) =>
     request<AgentStatusOut>("/agent/start", {
@@ -90,6 +119,17 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  closePosition: (runId: number, symbol: string, sizePct = 1.0) =>
+    request<OrderOut>(`/runs/${runId}/positions/${encodeURIComponent(symbol)}/close`, {
+      method: "POST",
+      body: JSON.stringify({ size_pct: sizePct }),
+    }),
+
+  cancelOrder: (runId: number, orderId: number) =>
+    request<OrderOut>(`/runs/${runId}/orders/${orderId}`, {
+      method: "DELETE",
+    }),
+
   getRunOrders: (runId: number, limit = 100) =>
     request<PaginatedResponse<OrderOut>>(`/runs/${runId}/orders?limit=${limit}`),
 
@@ -98,4 +138,23 @@ export const api = {
 
   getRunDecisions: (runId: number, limit = 100) =>
     request<PaginatedResponse<DecisionOut>>(`/runs/${runId}/decisions?limit=${limit}`),
+
+  getRunEquity: (runId: number, limit = 600) =>
+    request<PaginatedResponse<EquitySnapshotOut>>(`/runs/${runId}/equity?limit=${limit}`),
+
+  getExportUrl: (runId: number, kind: "trades" | "decisions", format: "csv" | "jsonl") =>
+    `${API_BASE}/runs/${runId}/export?kind=${kind}&format=${format}`,
+
+  getRuns: (limit = 50) => request<RunOut[]>(`/runs?limit=${limit}`),
+
+  getTrainingJobs: () => request<TrainingJobOut[]>("/training/jobs"),
+
+  getTrainingJob: (jobId: string) =>
+    request<TrainingJobOut>(`/training/jobs/${encodeURIComponent(jobId)}`),
+
+  triggerRetrain: (payload: RetrainRequest) =>
+    request<TrainingJobOut>("/training/retrain", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };

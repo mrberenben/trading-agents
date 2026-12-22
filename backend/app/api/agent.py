@@ -18,6 +18,7 @@ from app.engine.simulator import PaperSimulator
 from app.market.base import SUPPORTED_INTERVALS
 from app.runtime import AppRuntime, get_runtime
 from app.schemas.trading import (
+    AgentConfigUpdateRequest,
     AgentStartRequest,
     AgentStatusOut,
     ModelVersionOut,
@@ -31,6 +32,15 @@ RuntimeDep = Annotated[AppRuntime, Depends(get_runtime)]
 
 def _get_runner(request: Request) -> AgentRunner | None:
     return getattr(request.app.state, "agent_runner", None)
+
+
+def _assert_not_training(request: Request) -> None:
+    manager = getattr(request.app.state, "training_manager", None)
+    if manager is not None and manager.is_training:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot start live GPU inference while a retraining job is running.",
+        )
 
 
 async def _get_active_model(session: AsyncSession) -> ModelVersion | None:
@@ -126,6 +136,11 @@ async def _create_fresh_run(
     thinking_enabled: bool,
     initial_capital: float,
     request: Request,
+    risk_control_enabled: bool = True,
+    risk_profile: str = "BALANCED",
+    leverage: int = 25,
+    tp_price_pct: float | None = None,
+    sl_price_pct: float | None = None,
 ) -> Run:
     sym = symbol.upper()
     iv = timeframe if timeframe in SUPPORTED_INTERVALS else settings.default_kline_interval
@@ -135,6 +150,7 @@ async def _create_fresh_run(
         active_model = await _get_active_model(session)
         resolved_model_id = active_model.id if active_model else None
 
+    feed_mode = runtime.market_mode
     run = Run(
         symbol=sym,
         timeframe=iv,
@@ -142,6 +158,12 @@ async def _create_fresh_run(
         thinking_enabled=thinking_enabled,
         initial_capital=initial_capital,
         status="RUNNING",
+        feed_mode=feed_mode,
+        risk_control_enabled=risk_control_enabled,
+        risk_profile=str(risk_profile).upper(),
+        leverage=max(5, min(100, int(leverage))),
+        tp_price_pct=tp_price_pct,
+        sl_price_pct=sl_price_pct,
     )
     session.add(run)
     await session.flush()
@@ -153,14 +175,18 @@ async def _create_fresh_run(
         run_id=run.id,
         symbol=sym,
         initial_capital=run.initial_capital,
-        fee_rate=settings.default_fee_rate,
+        fee_rate=settings.default_taker_fee_rate,
+        maker_fee_rate=settings.default_maker_fee_rate,
         slippage_bps=settings.default_slippage_bps,
+        maintenance_margin_rate=settings.default_maintenance_margin_rate,
         benchmark_entry_price=mark_price,
+        feed_mode=feed_mode,
     )
     if mark_price is not None:
         sim.update_mark_price(sym, mark_price)
 
     runtime.simulators[run.id] = sim
+    runtime.run_statuses[run.id] = run.status
     runtime.active_run_id = run.id
 
     snapshot = sim.build_equity_snapshot(mark_price=mark_price)
@@ -187,6 +213,48 @@ async def get_agent_status(
     return await _build_status(session, runtime, run, request)
 
 
+@router.patch("/config", response_model=AgentStatusOut)
+async def update_agent_config(
+    payload: AgentConfigUpdateRequest,
+    request: Request,
+    session: SessionDep,
+    runtime: RuntimeDep,
+) -> AgentStatusOut:
+    """Update live decision interval, thinking mode, and risk control without restarting the run."""
+    runner = _get_runner(request)
+    if payload.decision_interval_sec is not None:
+        runtime.decision_interval_sec = payload.decision_interval_sec
+        if runner is not None:
+            runner.update_interval(payload.decision_interval_sec)
+
+    run = await _resolve_active_run(session, runtime)
+    if run is not None:
+        dirty = False
+        if payload.thinking_enabled is not None:
+            run.thinking_enabled = payload.thinking_enabled
+            dirty = True
+        if payload.risk_control_enabled is not None:
+            run.risk_control_enabled = payload.risk_control_enabled
+            dirty = True
+        if payload.risk_profile is not None:
+            run.risk_profile = payload.risk_profile.value
+            dirty = True
+        if payload.leverage is not None:
+            run.leverage = max(5, min(100, int(payload.leverage)))
+            dirty = True
+        if "tp_price_pct" in payload.model_fields_set:
+            run.tp_price_pct = payload.tp_price_pct
+            dirty = True
+        if "sl_price_pct" in payload.model_fields_set:
+            run.sl_price_pct = payload.sl_price_pct
+            dirty = True
+        if dirty:
+            await session.commit()
+            await session.refresh(run)
+
+    return await _build_status(session, runtime, run, request)
+
+
 @router.post("/start", response_model=AgentStatusOut)
 async def start_agent(
     payload: AgentStartRequest,
@@ -195,6 +263,7 @@ async def start_agent(
     runtime: RuntimeDep,
 ) -> AgentStatusOut:
     """Start a new simulation run or resume a paused run and kick off the AI loop."""
+    _assert_not_training(request)
     if payload.timeframe not in SUPPORTED_INTERVALS:
         raise HTTPException(
             status_code=400,
@@ -207,9 +276,15 @@ async def start_agent(
     existing = await _resolve_active_run(session, runtime)
     if existing is not None and existing.status == "PAUSED" and payload.resume_if_paused:
         existing.status = "RUNNING"
+        runtime.run_statuses[existing.id] = "RUNNING"
         existing.symbol = payload.symbol.upper()
         existing.timeframe = payload.timeframe
         existing.thinking_enabled = payload.thinking_enabled
+        existing.risk_control_enabled = payload.risk_control_enabled
+        existing.risk_profile = payload.risk_profile.value
+        existing.leverage = payload.leverage
+        existing.tp_price_pct = payload.tp_price_pct
+        existing.sl_price_pct = payload.sl_price_pct
         if payload.model_version_id is not None:
             existing.model_version_id = payload.model_version_id
         await session.commit()
@@ -224,6 +299,7 @@ async def start_agent(
             await runner.pause()
         existing.status = "STOPPED"
         existing.ended_at = datetime.now(UTC)
+        runtime.run_statuses[existing.id] = "STOPPED"
         runtime.simulators.pop(existing.id, None)
 
     run = await _create_fresh_run(
@@ -235,6 +311,11 @@ async def start_agent(
         thinking_enabled=payload.thinking_enabled,
         initial_capital=payload.initial_capital,
         request=request,
+        risk_control_enabled=payload.risk_control_enabled,
+        risk_profile=payload.risk_profile.value,
+        leverage=payload.leverage,
+        tp_price_pct=payload.tp_price_pct,
+        sl_price_pct=payload.sl_price_pct,
     )
     await runtime.market_provider.ensure_kline_stream(run.symbol, run.timeframe)
     if runner is not None:
@@ -257,6 +338,7 @@ async def pause_agent(
         await runner.pause()
     if run.status == "RUNNING":
         run.status = "PAUSED"
+        runtime.run_statuses[run.id] = "PAUSED"
         await session.commit()
         await session.refresh(run)
     return await _build_status(session, runtime, run, request)
@@ -278,6 +360,8 @@ async def stop_agent(
     if run.status != "STOPPED":
         run.status = "STOPPED"
         run.ended_at = datetime.now(UTC)
+        runtime.run_statuses[run.id] = "STOPPED"
+        runtime.simulators.pop(run.id, None)
         await session.commit()
         await session.refresh(run)
     return await _build_status(session, runtime, run, request)
@@ -291,6 +375,7 @@ async def reset_agent(
     payload: AgentStartRequest | None = None,
 ) -> AgentStatusOut:
     """Stop any current run and start a fresh autonomous paper-trading run."""
+    _assert_not_training(request)
     runner = _get_runner(request)
     if runner is not None:
         await runner.pause()
@@ -299,6 +384,7 @@ async def reset_agent(
     if existing is not None and existing.status != "STOPPED":
         existing.status = "STOPPED"
         existing.ended_at = datetime.now(UTC)
+        runtime.run_statuses[existing.id] = "STOPPED"
         runtime.simulators.pop(existing.id, None)
 
     symbol = payload.symbol if payload else (existing.symbol if existing else "BTCUSDT")
@@ -321,6 +407,32 @@ async def reset_agent(
     if payload is not None:
         runtime.decision_interval_sec = payload.decision_interval_sec
 
+    risk_control = (
+        payload.risk_control_enabled
+        if payload is not None
+        else (existing.risk_control_enabled if existing else True)
+    )
+    risk_profile = (
+        payload.risk_profile.value
+        if payload is not None
+        else (existing.risk_profile if existing else "BALANCED")
+    )
+    leverage = (
+        payload.leverage
+        if payload is not None
+        else (existing.leverage if existing else settings.default_leverage)
+    )
+    tp_pct = (
+        payload.tp_price_pct
+        if payload is not None
+        else (existing.tp_price_pct if existing else None)
+    )
+    sl_pct = (
+        payload.sl_price_pct
+        if payload is not None
+        else (existing.sl_price_pct if existing else None)
+    )
+
     run = await _create_fresh_run(
         session=session,
         runtime=runtime,
@@ -330,6 +442,11 @@ async def reset_agent(
         thinking_enabled=thinking,
         initial_capital=initial_capital,
         request=request,
+        risk_control_enabled=risk_control,
+        risk_profile=risk_profile,
+        leverage=leverage,
+        tp_price_pct=tp_pct,
+        sl_price_pct=sl_pct,
     )
     await runtime.market_provider.ensure_kline_stream(run.symbol, run.timeframe)
     if runner is not None:

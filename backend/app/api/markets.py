@@ -4,12 +4,21 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from app.api.ws import WebSocketHub
 from app.market.base import SUPPORTED_INTERVALS
 from app.market.binance import BinanceRateLimitError
 from app.runtime import AppRuntime, get_runtime
-from app.schemas.market import Candle, MarketSummary, OrderBookSnapshot, SymbolFilters
+from app.schemas.market import (
+    Candle,
+    MarketModeStatus,
+    MarketSummary,
+    OrderBookSnapshot,
+    ReplayControlRequest,
+    SwitchMarketModeRequest,
+    SymbolFilters,
+)
 
 router = APIRouter(prefix="/markets", tags=["markets"])
 RuntimeDep = Annotated[AppRuntime, Depends(get_runtime)]
@@ -26,6 +35,68 @@ async def list_markets(runtime: RuntimeDep) -> list[MarketSummary]:
             detail=str(exc),
             headers={"Retry-After": str(int(exc.retry_after_sec))},
         ) from exc
+
+
+@router.get("/mode", response_model=MarketModeStatus)
+async def get_market_mode(
+    runtime: RuntimeDep,
+    symbol: str = Query(default="BTCUSDT"),
+) -> MarketModeStatus:
+    """Return current feed mode (live Binance vs historical Parquet replay) and replay status."""
+    return runtime.get_market_mode_status(focus_symbol=symbol)
+
+
+@router.post("/mode", response_model=MarketModeStatus)
+async def switch_market_mode(
+    payload: SwitchMarketModeRequest,
+    request: Request,
+    runtime: RuntimeDep,
+) -> MarketModeStatus:
+    """Hot-swap the market data feed between Live Binance and Historical Parquet Replay."""
+    if payload.interval not in SUPPORTED_INTERVALS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported interval '{payload.interval}'.",
+        )
+    try:
+        status = await runtime.switch_market_mode(
+            mode=payload.mode,
+            interval=payload.interval,
+            speed_multiplier=payload.speed_multiplier,
+            preset=payload.preset,
+            focus_symbol=payload.focus_symbol,
+            paused=payload.paused,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    ws_hub: WebSocketHub | None = getattr(request.app.state, "ws_hub", None)
+    if ws_hub is not None:
+        await ws_hub.broadcast_sim_event("market.mode", status.model_dump(mode="json"))
+    return status
+
+
+@router.post("/replay/control", response_model=MarketModeStatus)
+async def control_market_replay(
+    payload: ReplayControlRequest,
+    request: Request,
+    runtime: RuntimeDep,
+) -> MarketModeStatus:
+    """Pause, resume, adjust playback speed (10x-60x), or seek while Replay Mode is active."""
+    try:
+        status = await runtime.control_replay(
+            action=payload.action,
+            speed_multiplier=payload.speed_multiplier,
+            preset=payload.preset,
+            focus_symbol=payload.focus_symbol,
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    ws_hub: WebSocketHub | None = getattr(request.app.state, "ws_hub", None)
+    if ws_hub is not None:
+        await ws_hub.broadcast_sim_event("market.mode", status.model_dump(mode="json"))
+    return status
 
 
 @router.get("/{symbol}/candles", response_model=list[Candle])

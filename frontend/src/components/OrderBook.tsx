@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useMemo, useRef } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { formatPrice, formatQty, getPriceDecimals } from "@/lib/format";
+import { formatPrice, getPriceDecimals } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useTradingStore } from "@/store/tradingStore";
 
@@ -23,6 +23,24 @@ interface IndexedBookSide {
   /** Slot index -> level data */
   bySlot: Map<number, DepthLevel>;
   maxTotal: number;
+}
+
+function getBookQtyDecimals(refPrice: number): number {
+  if (!Number.isFinite(refPrice) || refPrice <= 0) return 4;
+  if (refPrice >= 10000) return 5;
+  if (refPrice >= 500) return 4;
+  if (refPrice >= 10) return 3;
+  if (refPrice >= 1) return 2;
+  return 1;
+}
+
+function formatBookQty(qty: number, decimals: number): string {
+  if (!Number.isFinite(qty)) return "--";
+  const d = qty >= 1000 ? Math.min(decimals, 2) : decimals;
+  return qty.toLocaleString("en-US", {
+    minimumFractionDigits: d,
+    maximumFractionDigits: d,
+  });
 }
 
 function buildIndexedSide(
@@ -63,7 +81,8 @@ interface VirtualRowProps {
   qty: number;
   total: number;
   ratio: number;
-  decimals: number;
+  priceDecimals: number;
+  qtyDecimals: number;
   offsetY: number;
 }
 
@@ -73,7 +92,8 @@ const OrderBookRow = memo(function OrderBookRow({
   qty,
   total,
   ratio,
-  decimals,
+  priceDecimals,
+  qtyDecimals,
   offsetY,
 }: VirtualRowProps) {
   const clampedRatio = ratio > 1 ? 1 : ratio < 0 ? 0 : ratio;
@@ -89,9 +109,9 @@ const OrderBookRow = memo(function OrderBookRow({
         transform: `translate3d(0, ${offsetY}px, 0)`,
         contain: "layout style paint",
       }}
-      className="grid grid-cols-3 items-center gap-1 px-2.5 font-mono text-[11px] tabular-nums hover:bg-white/[0.03]"
+      className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)] items-center gap-1 px-2.5 font-mono text-[11px] tabular-nums transition-colors duration-100 hover:bg-accent/45"
     >
-      {/* GPU-composited scaleX depth bar: zero layout reflow */}
+      {/* GPU-composited scaleX depth bar with quick smooth transition */}
       <div
         aria-hidden="true"
         style={{
@@ -100,23 +120,23 @@ const OrderBookRow = memo(function OrderBookRow({
           willChange: "transform",
         }}
         className={cn(
-          "pointer-events-none absolute inset-y-0 right-0 w-full",
-          side === "ask" ? "bg-[#f6465d]/14" : "bg-[#0ecb81]/14",
+          "pointer-events-none absolute inset-y-[1px] right-0 w-full motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out",
+          side === "ask" ? "bg-negative/12" : "bg-positive/12",
         )}
       />
       <span
         className={cn(
-          "relative",
-          side === "ask" ? "text-[var(--color-down)]" : "text-[var(--color-up)]",
+          "relative font-medium",
+          side === "ask" ? "text-negative" : "text-positive",
         )}
       >
-        {formatPrice(price, decimals)}
+        {formatPrice(price, priceDecimals)}
       </span>
-      <span className="relative text-right text-[var(--text-primary)]">
-        {formatQty(qty)}
+      <span className="relative text-right font-medium text-foreground">
+        {formatBookQty(qty, qtyDecimals)}
       </span>
-      <span className="relative text-right text-[var(--text-secondary)]">
-        {formatQty(total)}
+      <span className="relative text-right font-medium text-foreground">
+        {formatBookQty(total, qtyDecimals)}
       </span>
     </div>
   );
@@ -125,16 +145,18 @@ const OrderBookRow = memo(function OrderBookRow({
 interface VirtualSideListProps {
   side: "ask" | "bid";
   indexed: IndexedBookSide;
-  maxTotal: number;
-  decimals: number;
+  sideMaxTotal: number;
+  priceDecimals: number;
+  qtyDecimals: number;
   pinToBottom?: boolean;
 }
 
 const VirtualSideList = memo(function VirtualSideList({
   side,
   indexed,
-  maxTotal,
-  decimals,
+  sideMaxTotal,
+  priceDecimals,
+  qtyDecimals,
   pinToBottom = false,
 }: VirtualSideListProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -146,11 +168,9 @@ const VirtualSideList = memo(function VirtualSideList({
     getScrollElement: () => scrollRef.current,
     estimateSize: () => ROW_HEIGHT,
     overscan: 6,
-    // Fixed stable index keys backed by slotIndexes Set so DOM nodes never unmount/remount
     getItemKey: (index) => index,
   });
 
-  // For asks, scroll to the bottom on initial fill so lowest ask sits immediately above the spread
   useEffect(() => {
     if (!pinToBottom) return;
     const el = scrollRef.current;
@@ -174,7 +194,7 @@ const VirtualSideList = memo(function VirtualSideList({
       style={{ contain: "strict" }}
     >
       {count === 0 ? (
-        <div className="py-6 text-center text-[11px] text-[var(--text-muted)]">
+        <div className="py-6 text-center text-[11px] text-muted-foreground">
           Waiting for {side === "ask" ? "asks" : "bids"}…
         </div>
       ) : (
@@ -195,8 +215,9 @@ const VirtualSideList = memo(function VirtualSideList({
                 price={level.price}
                 qty={level.qty}
                 total={level.total}
-                ratio={maxTotal > 0 ? level.total / maxTotal : 0}
-                decimals={decimals}
+                ratio={sideMaxTotal > 0 ? level.total / sideMaxTotal : 0}
+                priceDecimals={priceDecimals}
+                qtyDecimals={qtyDecimals}
                 offsetY={vRow.start}
               />
             );
@@ -213,28 +234,113 @@ const MidPriceSpreadBar = memo(function MidPriceSpreadBar({
   decimals: number;
 }) {
   const price = useTradingStore((s) => s.markets[s.activeSymbol]?.price);
-  const change24h = useTradingStore((s) => s.markets[s.activeSymbol]?.change_24h_pct ?? 0);
+  const change24h = useTradingStore(
+    (s) => s.markets[s.activeSymbol]?.change_24h_pct ?? 0,
+  );
+  const tickDirection = useTradingStore((s) => s.priceDirection[s.activeSymbol]);
   const spread = useTradingStore((s) => s.orderBook?.spread);
   const spreadBps = useTradingStore((s) => s.orderBook?.spread_bps);
 
-  const isUp = change24h >= 0;
+  const isUp = tickDirection ? tickDirection === "up" : change24h >= 0;
 
   return (
-    <div className="flex shrink-0 items-center justify-between border-y border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2.5 py-1.5">
+    <div className="flex shrink-0 items-baseline justify-between gap-2 px-2.5 py-2">
       <span
         className={cn(
-          "font-mono text-sm font-bold tabular-nums",
-          isUp ? "text-[var(--color-up)]" : "text-[var(--color-down)]",
+          "shrink-0 font-mono text-[17px] leading-none font-bold tracking-tight tabular-nums transition-colors duration-150",
+          isUp ? "text-positive" : "text-negative",
         )}
       >
         {price !== undefined ? formatPrice(price, decimals) : "--"}
       </span>
-      <span className="font-mono text-[10px] text-[var(--text-secondary)] tabular-nums">
-        Spread{" "}
+      <span className="truncate font-mono text-[10px] text-muted-foreground tabular-nums">
         {spread !== undefined && spreadBps !== undefined
           ? `${formatPrice(spread, decimals)} (${spreadBps.toFixed(1)} bps)`
           : "--"}
       </span>
+    </div>
+  );
+});
+
+interface OrderBookRatioBarProps {
+  bidTotal: number;
+  askTotal: number;
+}
+
+const RATIO_MIN_SIDE_PX = 82;
+
+const OrderBookRatioBar = memo(function OrderBookRatioBar({
+  bidTotal,
+  askTotal,
+}: OrderBookRatioBarProps) {
+  const totalVol = bidTotal + askTotal;
+  const hasDepth = totalVol > 0;
+  const bidPct = hasDepth ? (bidTotal / totalVol) * 100 : 50;
+  const askPct = hasDepth ? 100 - bidPct : 50;
+  const clampedBidPct = Math.min(100, Math.max(0, bidPct));
+  const splitExpr = `clamp(${RATIO_MIN_SIDE_PX}px, ${clampedBidPct.toFixed(2)}%, calc(100% - ${RATIO_MIN_SIDE_PX}px))`;
+
+  return (
+    <div className="shrink-0 px-2.5 py-2">
+      <div
+        role="img"
+        aria-label={`Order book buy and sell ratio: Buy ${bidPct.toFixed(2)} percent, Sell ${askPct.toFixed(2)} percent`}
+        className="relative flex h-5 w-full items-center justify-between overflow-hidden rounded-[3px] select-none"
+      >
+        {/* Buy (left) slanted fill — GPU-composited translate3d transition with min-width */}
+        <div
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(calc(${splitExpr} - 100%), 0, 0)`,
+            willChange: "transform",
+          }}
+          className="pointer-events-none absolute inset-0 motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out"
+        >
+          <div
+            className="h-full w-full bg-positive/12"
+            style={{
+              clipPath: "polygon(0 0, 100% 0, calc(100% - 6px) 100%, 0 100%)",
+            }}
+          />
+        </div>
+
+        {/* Sell (right) slanted fill — GPU-composited translate3d transition with min-width */}
+        <div
+          aria-hidden="true"
+          style={{
+            transform: `translate3d(calc(${splitExpr} - 2px), 0, 0)`,
+            willChange: "transform",
+          }}
+          className="pointer-events-none absolute inset-0 motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out"
+        >
+          <div
+            className="h-full w-full bg-negative/12"
+            style={{
+              clipPath: "polygon(6px 0, 100% 0, 100% 100%, 0 100%)",
+            }}
+          />
+        </div>
+
+        {/* Buy badge & percentage */}
+        <div className="relative z-10 flex items-center gap-1.5">
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-[3px] border border-positive/60 bg-background/45 text-[11px] font-semibold text-positive">
+            B
+          </span>
+          <span className="font-mono text-[11px] font-medium text-positive tabular-nums">
+            {bidPct.toFixed(2)}%
+          </span>
+        </div>
+
+        {/* Sell percentage & badge */}
+        <div className="relative z-10 flex items-center gap-1.5">
+          <span className="font-mono text-[11px] font-medium text-negative tabular-nums">
+            {askPct.toFixed(2)}%
+          </span>
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-[3px] border border-negative/60 bg-background/45 text-[11px] font-semibold text-negative">
+            S
+          </span>
+        </div>
+      </div>
     </div>
   );
 });
@@ -244,56 +350,62 @@ export const OrderBook = memo(function OrderBook() {
   const orderBook = useTradingStore((s) => s.orderBook);
 
   const baseAsset = activeSymbol.replace(/USDT$/, "");
-  const refPrice = orderBook?.bids?.[0]?.[0] ?? orderBook?.asks?.[0]?.[0] ?? 100;
-  const decimals = getPriceDecimals(refPrice);
+  const refPrice =
+    orderBook?.bids?.[0]?.[0] ?? orderBook?.asks?.[0]?.[0] ?? 100;
+  const priceDecimals = getPriceDecimals(refPrice);
+  const qtyDecimals = getBookQtyDecimals(refPrice);
 
-  const { asks, bids, maxTotal } = useMemo(() => {
+  const { asks, bids } = useMemo(() => {
     const askSide = buildIndexedSide(orderBook?.asks ?? [], true);
     const bidSide = buildIndexedSide(orderBook?.bids ?? [], false);
-    const max = Math.max(askSide.maxTotal, bidSide.maxTotal, 1e-9);
-    return { asks: askSide, bids: bidSide, maxTotal: max };
+    return { asks: askSide, bids: bidSide };
   }, [orderBook]);
 
   return (
     <section
       aria-label="Order book"
-      className="flex h-full flex-col border-l border-[var(--border-subtle)] bg-[var(--bg-panel)]"
+      className="flex h-full flex-col bg-background lg:border-l lg:border-border/75"
     >
-      <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-2.5 py-2">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+      <div className="flex shrink-0 items-center justify-between border-b border-border/75 px-3 py-2">
+        <h2 className="text-xs font-semibold tracking-tight text-foreground">
           Order Book
         </h2>
-        <span className="font-mono text-[10px] text-[var(--text-muted)]">
+        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
           L2 · {asks.priceSet.size + bids.priceSet.size} lvls
         </span>
       </div>
 
       {/* Column Headers */}
-      <div className="grid shrink-0 grid-cols-3 gap-1 border-b border-[var(--border-subtle)] px-2.5 py-1.5 text-[10px] font-medium text-[var(--text-muted)]">
+      <div className="grid shrink-0 grid-cols-3 gap-1 px-2.5 pt-2 pb-1 text-[10px] font-medium text-muted-foreground">
         <span>Price (USDT)</span>
-        <span className="text-right">Size ({baseAsset})</span>
-        <span className="text-right">Total</span>
+        <span className="text-right">Amount ({baseAsset})</span>
+        <span className="text-right">Total ({baseAsset})</span>
       </div>
 
       {/* Virtualized Asks */}
       <VirtualSideList
         side="ask"
         indexed={asks}
-        maxTotal={maxTotal}
-        decimals={decimals}
+        sideMaxTotal={Math.max(asks.maxTotal, 1e-9)}
+        priceDecimals={priceDecimals}
+        qtyDecimals={qtyDecimals}
         pinToBottom
       />
 
       {/* Mid-Price & Spread Bar (isolated from depth list renders) */}
-      <MidPriceSpreadBar decimals={decimals} />
+      <MidPriceSpreadBar decimals={priceDecimals} />
 
       {/* Virtualized Bids */}
       <VirtualSideList
         side="bid"
         indexed={bids}
-        maxTotal={maxTotal}
-        decimals={decimals}
+        sideMaxTotal={Math.max(bids.maxTotal, 1e-9)}
+        priceDecimals={priceDecimals}
+        qtyDecimals={qtyDecimals}
       />
+
+      {/* Buy / Sell Imbalance Ratio Bar */}
+      <OrderBookRatioBar bidTotal={bids.maxTotal} askTotal={asks.maxTotal} />
     </section>
   );
 });

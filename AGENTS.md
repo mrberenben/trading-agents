@@ -5,7 +5,7 @@
 ## Non-Negotiable Rules
 1. **Simulation Only**: NEVER integrate authenticated exchange trading APIs, API keys, or real order placement. Only use Binance public market-data-only endpoints (`https://data-api.binance.vision`, `wss://data-stream.binance.vision:443`) + local paper-trading engine.
 2. **Deterministic Guardrails**: The LLM outputs intent only (`BUY` | `SELL` | `HOLD`). Position sizing bounds, balance checks, fees, slippage, and invalid-JSON fallbacks (`HOLD`) MUST be enforced in Python code.
-3. **Spot-Only in v1**: Long-only spot simulation (quote currency `USDT`, base asset e.g. `BTC`). No margin/leverage/shorting until explicitly scoped.
+3. **Leveraged Paper Perpetuals (v2)**: Long + Short isolated-margin simulation (5x–100x, USDT-margined), strictly simulated with no real exchange trading APIs.
 4. **Windows + CUDA Native First**: Target Windows 11 + NVIDIA CUDA using standard `torch` (bf16), `transformers`, `peft`, `trl`, and `sqlite`. Do NOT require Linux-only packages (`vllm`, `flash-attn`, `triton`) as hard dependencies.
 5. **No Data Leakage**: Historical training/validation/test splits MUST be strictly chronological. Never shuffle time-series splits or use future candles in feature calculation.
 6. **Model-Agnostic Interface**: All inference and fine-tuning code must go through the model adapter abstraction (`Qwen/Qwen3-0.6B` default; swappable via config).

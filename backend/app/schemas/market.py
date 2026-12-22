@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -82,3 +83,51 @@ class OrderBookSnapshot(BaseModel):
     spread: float = 0.0
     spread_bps: float = 0.0
     timestamp_ms: int
+
+
+class ReplayPresetInfo(BaseModel):
+    """Selectable starting window for historical Parquet replay."""
+
+    id: str
+    label: str
+    description: str
+    start_index: int = 0
+    start_timestamp_ms: int | None = None
+    volatility_pct: float | None = None
+
+
+class MarketModeStatus(BaseModel):
+    """Current market data feed mode (Live Binance vs Historical Parquet Replay)."""
+
+    mode: Literal["live", "replay"] = "live"
+    interval: str = "1m"
+    speed_multiplier: float = 1.0
+    is_paused: bool = False
+    preset: str = "volatile"
+    focus_symbol: str = "BTCUSDT"
+    current_bar_index: int = 0
+    total_bars: int = 0
+    current_timestamp_ms: int | None = None
+    progress_pct: float = 0.0
+    available_replay_intervals: list[str] = Field(default_factory=list)
+    presets: list[ReplayPresetInfo] = Field(default_factory=list)
+
+
+class SwitchMarketModeRequest(BaseModel):
+    """Payload to hot-swap between Live Binance feed and Historical Parquet Replay."""
+
+    mode: Literal["live", "replay"]
+    interval: str = "5m"
+    speed_multiplier: float = Field(default=20.0, ge=1.0, le=120.0)
+    preset: Literal["volatile", "recent", "start"] = "volatile"
+    focus_symbol: str = "BTCUSDT"
+    paused: bool = False
+
+
+class ReplayControlRequest(BaseModel):
+    """In-place playback control while Historical Replay Mode is active."""
+
+    action: Literal["pause", "resume", "set_speed", "seek"]
+    speed_multiplier: float | None = Field(default=None, ge=1.0, le=120.0)
+    preset: Literal["volatile", "recent", "start"] | None = None
+    focus_symbol: str | None = None

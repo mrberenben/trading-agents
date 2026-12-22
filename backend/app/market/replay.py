@@ -16,13 +16,32 @@ from app.market.base import MarketEvent, MarketEventCallback
 from app.market.binance import DEFAULT_WATCHED_SYMBOLS, compute_spread
 from app.schemas.market import (
     Candle,
+    MarketModeStatus,
     MarketSummary,
     OrderBookSnapshot,
+    ReplayPresetInfo,
     SymbolFilters,
     TickerData,
 )
 
 logger = logging.getLogger(__name__)
+
+_INTERVAL_ORDER = ["1m", "5m", "15m", "1h", "4h", "1d"]
+
+
+def discover_replay_intervals(historical_dir: Path) -> list[str]:
+    """Return sorted candle intervals that have Parquet files in ``historical_dir``."""
+    if not historical_dir.exists():
+        return []
+    found: set[str] = set()
+    for path in historical_dir.glob("*_*.parquet"):
+        parts = path.stem.rsplit("_", 1)
+        if len(parts) == 2 and parts[1]:
+            found.add(parts[1])
+    return sorted(
+        found,
+        key=lambda iv: (_INTERVAL_ORDER.index(iv) if iv in _INTERVAL_ORDER else 99, iv),
+    )
 
 
 def _default_filters(symbol: str) -> SymbolFilters:
@@ -47,9 +66,12 @@ class ParquetReplayProvider:
         symbols: list[str] | None = None,
         interval: str = "5m",
         speed_multiplier: float = 10.0,
-        base_step_interval_sec: float = 1.0,
+        base_step_interval_sec: float = 5.0,
         half_spread_bps: float = 1.0,
         preloaded_candles: dict[str, list[Candle]] | None = None,
+        preset: str = "start",
+        focus_symbol: str = "BTCUSDT",
+        paused: bool = False,
     ) -> None:
         self._historical_dir = Path(historical_dir)
         self._symbols = [s.upper() for s in (symbols or DEFAULT_WATCHED_SYMBOLS)]
@@ -57,9 +79,13 @@ class ParquetReplayProvider:
         self._speed_multiplier = max(0.1, float(speed_multiplier))
         self._base_step_interval_sec = max(0.01, float(base_step_interval_sec))
         self._half_spread_bps = max(0.0, float(half_spread_bps))
+        self._preset = preset
+        self._focus_symbol = focus_symbol.upper()
+        self._paused = bool(paused)
 
         self._candles: dict[str, list[Candle]] = {}
         self._cursor: dict[str, int] = {}
+        self._presets: list[ReplayPresetInfo] = []
         self._filters: dict[str, SymbolFilters] = {
             sym: _default_filters(sym) for sym in self._symbols
         }
@@ -80,7 +106,11 @@ class ParquetReplayProvider:
         else:
             self._load_parquet_files()
 
-        self._bootstrap_initial_state()
+        self._compute_presets(self._focus_symbol)
+        if self._preset != "start":
+            self.seek_preset(self._preset, self._focus_symbol)
+        else:
+            self._bootstrap_initial_state()
 
     def _load_parquet_files(self) -> None:
         """Load `{symbol}_{interval}.parquet` files from historical_dir when present."""
@@ -116,8 +146,140 @@ class ParquetReplayProvider:
         for sym, bars in self._candles.items():
             if not bars:
                 continue
-            bar = bars[0]
+            idx = max(0, min(self._cursor.get(sym, 0), len(bars) - 1))
+            bar = bars[idx]
             self._update_synthetic_state(sym, bar)
+
+    def _compute_presets(self, focus_symbol: str) -> None:
+        """Identify volatile, recent, and start replay entry points with warmup context."""
+        sym = focus_symbol.upper()
+        bars = self._candles.get(sym) or next(iter(self._candles.values()), [])
+        total = len(bars)
+        if total == 0:
+            self._presets = []
+            return
+
+        warmup = min(150, max(0, total - 1))
+        recent_idx = max(warmup, total - min(288, max(24, total // 10)))
+        recent_idx = min(recent_idx, total - 1)
+
+        # Find highest range volatility 48-bar window after warmup
+        win = min(48, max(6, total // 8))
+        best_idx = warmup
+        best_vol = 0.0
+        if total > warmup + win:
+            stride = max(1, win // 4)
+            for idx in range(warmup, total - win, stride):
+                slice_bars = bars[idx : idx + win]
+                hi = max(b.high for b in slice_bars)
+                lo = min(b.low for b in slice_bars)
+                ref = slice_bars[0].close or 1.0
+                vol_pct = ((hi - lo) / ref) * 100.0 if ref > 0 else 0.0
+                if vol_pct > best_vol:
+                    best_vol = vol_pct
+                    best_idx = idx
+        else:
+            hi = max(b.high for b in bars)
+            lo = min(b.low for b in bars)
+            ref = bars[0].close or 1.0
+            best_vol = ((hi - lo) / ref) * 100.0 if ref > 0 else 0.0
+
+        self._presets = [
+            ReplayPresetInfo(
+                id="volatile",
+                label="Peak Volatility Window",
+                description=f"Highest price swing ({best_vol:.1f}% range) with warmup candles",
+                start_index=best_idx,
+                start_timestamp_ms=bars[best_idx].open_time_ms,
+                volatility_pct=round(best_vol, 2),
+            ),
+            ReplayPresetInfo(
+                id="recent",
+                label="Recent Window",
+                description="Last ~24h–72h of historical candles",
+                start_index=recent_idx,
+                start_timestamp_ms=bars[recent_idx].open_time_ms,
+                volatility_pct=None,
+            ),
+            ReplayPresetInfo(
+                id="start",
+                label="Dataset Start",
+                description="Start from the beginning of the Parquet archive",
+                start_index=warmup,
+                start_timestamp_ms=bars[warmup].open_time_ms,
+                volatility_pct=None,
+            ),
+        ]
+
+    def seek_preset(self, preset: str, focus_symbol: str | None = None) -> None:
+        """Jump all loaded symbols to the requested replay window aligned by timestamp."""
+        sym = (focus_symbol or self._focus_symbol).upper()
+        self._focus_symbol = sym
+        self._preset = preset
+        self._compute_presets(sym)
+
+        matched = next((p for p in self._presets if p.id == preset), None)
+        target_ts = matched.start_timestamp_ms if matched else None
+        target_idx = matched.start_index if matched else 0
+
+        for s, bars in self._candles.items():
+            if not bars:
+                continue
+            if target_ts is not None:
+                # Find closest bar by open_time_ms
+                idx = next(
+                    (i for i, b in enumerate(bars) if b.open_time_ms >= target_ts),
+                    max(0, len(bars) - 1),
+                )
+            else:
+                idx = min(target_idx, len(bars) - 1)
+            self._cursor[s] = idx
+
+        self._bootstrap_initial_state()
+
+    @property
+    def interval(self) -> str:
+        return self._interval
+
+    @property
+    def speed_multiplier(self) -> float:
+        return self._speed_multiplier
+
+    @property
+    def is_paused(self) -> bool:
+        return self._paused
+
+    def set_speed(self, speed_multiplier: float) -> None:
+        self._speed_multiplier = max(0.1, float(speed_multiplier))
+
+    def pause(self) -> None:
+        self._paused = True
+
+    def resume(self) -> None:
+        self._paused = False
+
+    def get_status(self, focus_symbol: str | None = None) -> MarketModeStatus:
+        sym = (focus_symbol or self._focus_symbol).upper()
+        bars = self._candles.get(sym) or next(iter(self._candles.values()), [])
+        total = len(bars)
+        cur = self._cursor.get(sym, 0)
+        bar_idx = min(cur, max(0, total - 1)) if total > 0 else 0
+        current_ts = bars[bar_idx].close_time_ms if total > 0 else None
+        progress_pct = round((cur / total) * 100.0, 2) if total > 0 else 0.0
+        return MarketModeStatus(
+            mode="replay",
+            interval=self._interval,
+            speed_multiplier=self._speed_multiplier,
+            is_paused=self._paused,
+            preset=self._preset,
+            focus_symbol=sym,
+            current_bar_index=cur,
+            total_bars=total,
+            current_timestamp_ms=current_ts,
+            progress_pct=min(100.0, progress_pct),
+            available_replay_intervals=discover_replay_intervals(self._historical_dir),
+            presets=list(self._presets),
+        )
 
     def _update_synthetic_state(
         self, symbol: str, bar: Candle
@@ -212,9 +374,12 @@ class ParquetReplayProvider:
         return emitted
 
     async def _replay_loop(self) -> None:
-        delay = self._base_step_interval_sec / self._speed_multiplier
         while self._running:
+            if self._paused:
+                await asyncio.sleep(0.15)
+                continue
             await self.step()
+            delay = max(0.02, self._base_step_interval_sec / self._speed_multiplier)
             await asyncio.sleep(delay)
 
     async def _emit(self, event: MarketEvent) -> None:

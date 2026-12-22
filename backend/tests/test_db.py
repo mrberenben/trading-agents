@@ -150,3 +150,89 @@ def test_health_endpoint(tmp_path: Path, monkeypatch) -> None:
         resp_v1 = client.get("/api/v1/health")
         assert resp_v1.status_code == 200
         assert resp_v1.json() == {"status": "ok"}
+
+
+async def test_init_db_migrates_legacy_spot_schema_without_losing_rows(tmp_path: Path) -> None:
+    """Verify init_db safely upgrades a pre-existing v1 spot SQLite DB via ALTER TABLE."""
+    import sqlite3
+
+    db_file = tmp_path / "legacy_spot.db"
+    conn = sqlite3.connect(db_file)
+    conn.executescript(
+        """
+        CREATE TABLE model_versions (
+            id INTEGER PRIMARY KEY, name TEXT UNIQUE, base_model TEXT,
+            adapter_path TEXT, training_type TEXT, metrics_json TEXT,
+            is_active BOOLEAN, created_at DATETIME
+        );
+        CREATE TABLE runs (
+            id INTEGER PRIMARY KEY, symbol TEXT, timeframe TEXT,
+            model_version_id INTEGER, thinking_enabled BOOLEAN,
+            initial_capital FLOAT, status TEXT, started_at DATETIME, ended_at DATETIME
+        );
+        CREATE TABLE positions (
+            run_id INTEGER, symbol TEXT, qty FLOAT, avg_entry_price FLOAT,
+            updated_at DATETIME, PRIMARY KEY (run_id, symbol)
+        );
+        CREATE TABLE orders (
+            id INTEGER PRIMARY KEY, run_id INTEGER, symbol TEXT, side TEXT,
+            order_type TEXT, status TEXT, requested_qty FLOAT, filled_qty FLOAT,
+            limit_price FLOAT, avg_fill_price FLOAT, fee_usdt FLOAT,
+            reject_reason TEXT, created_at DATETIME, filled_at DATETIME
+        );
+        CREATE TABLE trades (
+            id INTEGER PRIMARY KEY, run_id INTEGER, order_id INTEGER, symbol TEXT,
+            side TEXT, qty FLOAT, price FLOAT, fee_usdt FLOAT, realized_pnl FLOAT,
+            executed_at DATETIME
+        );
+        CREATE TABLE decisions (
+            id INTEGER PRIMARY KEY, run_id INTEGER, symbol TEXT, timestamp DATETIME,
+            state_json TEXT, prompt_text TEXT, thinking_text TEXT, raw_output TEXT,
+            action TEXT, size_pct FLOAT, confidence FLOAT, valid_json BOOLEAN,
+            latency_ms FLOAT, executed_order_id INTEGER
+        );
+        INSERT INTO runs (id, symbol, timeframe, thinking_enabled, initial_capital, status, started_at)
+        VALUES (1, 'BTCUSDT', '1m', 0, 10000.0, 'STOPPED', '2026-01-01 00:00:00');
+        INSERT INTO positions (run_id, symbol, qty, avg_entry_price, updated_at)
+        VALUES (1, 'BTCUSDT', 0.1, 60000.0, '2026-01-01 00:00:00');
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    eng, sf = create_engine_and_sessionmaker(f"sqlite+aiosqlite:///{db_file.as_posix()}")
+    try:
+        # Run init_db twice to verify idempotency
+        await init_db(target_engine=eng, session_factory=sf, sync_adapters=False)
+        await init_db(target_engine=eng, session_factory=sf, sync_adapters=False)
+
+        async with sf() as session:
+            run = await session.get(Run, 1)
+            pos = await session.get(Position, (1, "BTCUSDT"))
+            assert run is not None
+            assert run.feed_mode == "live"
+            assert run.risk_control_enabled is True
+            assert run.risk_profile == "BALANCED"
+            assert run.leverage == 25
+            assert pos is not None
+            assert pos.side == "LONG"
+            assert pos.leverage == 1
+            assert pos.margin_used == 0.0
+    finally:
+        await eng.dispose()
+
+
+def test_risk_profile_presets_respect_liquidation_safety() -> None:
+    """Verify all 5 risk slider tiers exist and stop-loss always triggers before liquidation."""
+    from app.schemas.trading import RISK_PROFILES, RiskProfile, get_risk_preset
+
+    mmr = 0.004
+    assert get_risk_preset(RiskProfile.SAFE).leverage == 5
+    assert get_risk_preset(RiskProfile.MODERATE).leverage == 15
+    assert get_risk_preset(RiskProfile.BALANCED).leverage == 25
+    assert get_risk_preset(RiskProfile.HIGH_RISK).leverage == 50
+    assert get_risk_preset(RiskProfile.EXTREME).leverage == 100
+    for preset in RISK_PROFILES.values():
+        liq_dist_pct = ((1.0 / preset.leverage) - mmr) * 100.0
+        assert preset.sl_price_pct < liq_dist_pct
+        assert 0.0 < preset.max_margin_pct <= preset.max_total_margin_pct <= 1.0

@@ -70,23 +70,29 @@ Spot-only simulation starting with configurable `initial_capital_usdt` (default 
 
 ### REST (`http://localhost:8000/api/v1`)
 - `GET /markets` — Supported assets with live price, 24h change %, volume.
+- `GET /markets/mode` | `POST /markets/mode` | `POST /markets/replay/control` — Inspect and hot-swap between Live Binance feed and Historical Parquet Replay (`10x`–`60x` speed, pause/resume, interval & volatile window seek).
 - `GET /markets/{symbol}/candles?interval=1m&limit=300` — Historical + recent OHLCV for chart init.
 - `GET /markets/{symbol}/orderbook?depth=20` — Snapshot of top bids/asks.
+- `GET /markets/{symbol}/filters` — Cached Binance `exchangeInfo` filters (`tickSize`, `stepSize`, `minQty`, `minNotional`).
 - `POST /agent/start` — Start simulation run (`symbol`, `timeframe`, `decision_interval_sec`, `model_version_id`, `thinking_enabled`, `initial_capital`).
 - `POST /agent/pause` | `POST /agent/stop` | `POST /agent/reset` — Lifecycle controls.
 - `GET /agent/status` — Current run state, active model, GPU/runtime status, portfolio & PnL summary.
-- `GET /runs/{run_id}/orders` | `/trades` | `/decisions` | `/equity` — Paginated history for UI panels.
+- `POST /runs/{run_id}/orders` | `DELETE /runs/{run_id}/orders/{order_id}` — Place simulated `MARKET` or resting `LIMIT` orders and cancel open limit orders.
+- `GET /runs/{run_id}/orders` | `/trades` | `/decisions` | `/equity` — Paginated history for UI panels & Equity Curve chart.
+- `GET /runs/{run_id}/export?kind=trades|decisions&format=csv|jsonl` — Downloadable CSV/JSONL export for trade history and AI decision logs.
 - `GET /models` | `POST /models/activate` — List and switch base/LoRA checkpoints.
-- `POST /training/retrain` | `GET /training/jobs/{job_id}` — Trigger & monitor retraining from logged runs (M5).
+- `POST /training/retrain` | `GET /training/jobs` | `GET /training/jobs/{job_id}` — Trigger & monitor retraining from logged runs.
 
 ### WebSocket (`ws://localhost:8000/ws/stream?symbol=BTCUSDT`)
 Server pushes typed JSON envelopes `{ "type": "...", "ts": 173..., "data": {...} }`:
 - `market.ticker` — Live price, bid, ask, 24h change.
 - `market.kline` — Live updating candle for chart.
 - `market.orderbook` — Throttled L2 depth delta/snapshot (e.g., 250ms–500ms).
+- `market.mode` — Feed mode change / replay status update (`live` vs `replay`).
 - `agent.decision` — New decision, `<think>` trace, action, latency.
-- `sim.order_update` — Order created/filled/cancelled/rejected.
-- `sim.portfolio` — Updated cash, position, unrealized PnL, realized PnL, all-time PnL.
+- `sim.order_update` — Order created/resting/filled/cancelled/rejected.
+- `sim.trade` — Immutable fill execution record.
+- `sim.portfolio` — Updated cash, reserved/available cash, position, unrealized PnL, realized PnL, all-time PnL.
 
 ## 6. Architecture Decision Records (ADRs)
 

@@ -1,14 +1,10 @@
 "use client";
 
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import type {
-  Chart,
-  DeepPartial,
-  KLineData,
-  Period,
-  Styles,
-} from "klinecharts";
+import type { Chart, KLineData, Period } from "klinecharts";
 import { Loader2 } from "lucide-react";
+import { useTheme } from "next-themes";
+import { MarketSelector } from "@/components/MarketSelector";
 import {
   formatCompactVolume,
   formatPercent,
@@ -16,6 +12,11 @@ import {
   getPriceDecimals,
   parseUtcMs,
 } from "@/lib/format";
+import {
+  getCachedTradeMarkerColors,
+  resolveChartTheme,
+  resolveTradeMarkerColors,
+} from "@/lib/theme";
 import {
   SUPPORTED_TIMEFRAMES,
   type Candle,
@@ -34,114 +35,6 @@ interface TradeMarkerData {
   price: number;
   qty: number;
 }
-
-const DARK_CEX_STYLES: DeepPartial<Styles> = {
-  grid: {
-    show: true,
-    horizontal: {
-      show: true,
-      size: 1,
-      color: "#1a2130",
-      style: "dashed",
-      dashedValue: [3, 3],
-    },
-    vertical: {
-      show: true,
-      size: 1,
-      color: "#1a2130",
-      style: "dashed",
-      dashedValue: [3, 3],
-    },
-  },
-  candle: {
-    type: "candle_solid",
-    bar: {
-      upColor: "#0ecb81",
-      downColor: "#f6465d",
-      noChangeColor: "#848e9c",
-      upBorderColor: "#0ecb81",
-      downBorderColor: "#f6465d",
-      noChangeBorderColor: "#848e9c",
-      upWickColor: "#0ecb81",
-      downWickColor: "#f6465d",
-      noChangeWickColor: "#848e9c",
-    },
-    priceMark: {
-      show: true,
-      high: { show: true, color: "#9aa4b2", textSize: 10 },
-      low: { show: true, color: "#9aa4b2", textSize: 10 },
-      last: {
-        show: true,
-        upColor: "#0ecb81",
-        downColor: "#f6465d",
-        noChangeColor: "#848e9c",
-        line: { show: true, style: "dashed", dashedValue: [3, 3], size: 1 },
-        text: {
-          show: true,
-          size: 11,
-          paddingLeft: 4,
-          paddingRight: 4,
-          paddingTop: 2,
-          paddingBottom: 2,
-          color: "#0b0e14",
-        },
-      },
-    },
-    tooltip: {
-      showRule: "always",
-      showType: "standard",
-      legend: {
-        size: 11,
-        color: "#9aa4b2",
-      },
-    },
-  },
-  indicator: {
-    bars: [
-      {
-        style: "fill",
-        borderStyle: "solid",
-        borderSize: 1,
-        borderDashedValue: [2, 2],
-        upColor: "rgba(14, 203, 129, 0.35)",
-        downColor: "rgba(246, 70, 93, 0.35)",
-        noChangeColor: "rgba(132, 142, 156, 0.35)",
-      },
-    ],
-    tooltip: {
-      legend: { size: 11, color: "#848e9c" },
-    },
-  },
-  xAxis: {
-    axisLine: { show: true, color: "#1f2735", size: 1 },
-    tickLine: { show: true, size: 1, length: 3, color: "#1f2735" },
-    tickText: { show: true, color: "#677284", size: 10 },
-  },
-  yAxis: {
-    axisLine: { show: true, color: "#1f2735", size: 1 },
-    tickLine: { show: true, size: 1, length: 3, color: "#1f2735" },
-    tickText: { show: true, color: "#677284", size: 10 },
-  },
-  separator: {
-    size: 1,
-    color: "#1f2735",
-    fill: true,
-    activeBackgroundColor: "rgba(240, 185, 11, 0.2)",
-  },
-  crosshair: {
-    show: true,
-    horizontal: {
-      show: true,
-      line: { show: true, style: "dashed", dashedValue: [4, 2], size: 1, color: "#4b5870" },
-      text: { show: true, size: 11, color: "#eaecef", backgroundColor: "#253045" },
-    },
-    vertical: {
-      show: true,
-      line: { show: true, style: "dashed", dashedValue: [4, 2], size: 1, color: "#4b5870" },
-      text: { show: true, size: 11, color: "#eaecef", backgroundColor: "#253045" },
-    },
-  },
-};
 
 function timeframeToPeriod(tf: Timeframe): Period {
   switch (tf) {
@@ -189,9 +82,10 @@ function ensureTradeMarkerOverlayRegistered(
       if (!pt) return [];
       const data = overlay.extendData;
       const isBuy = data?.side === "BUY";
-      const color = isBuy ? "#0ecb81" : "#f6465d";
-      const bg = isBuy ? "rgba(14, 203, 129, 0.92)" : "rgba(246, 70, 93, 0.92)";
-      const textColor = isBuy ? "#041a11" : "#ffffff";
+      const colors = getCachedTradeMarkerColors();
+      const color = isBuy ? colors.buyColor : colors.sellColor;
+      const bg = isBuy ? colors.buyBg : colors.sellBg;
+      const textColor = isBuy ? colors.buyText : colors.sellText;
       const dir = isBuy ? 1 : -1;
       const triTipY = pt.y + dir * 6;
       const triBaseY = pt.y + dir * 14;
@@ -284,28 +178,25 @@ const ChartHeader = memo(function ChartHeader() {
   const isUp = changePct >= 0;
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 bg-background px-3.5 py-2.5">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <div className="flex items-baseline gap-2">
-          <h1 className="text-sm font-bold tracking-tight text-[var(--text-primary)]">
-            {activeSymbol.replace(/USDT$/, "")}
-            <span className="text-xs font-normal text-[var(--text-muted)]">/USDT</span>
-          </h1>
+        <div className="flex items-center gap-2">
+          <MarketSelector />
           <span
             className={cn(
-              "font-mono text-base font-bold tabular-nums",
-              isUp ? "text-[var(--color-up)]" : "text-[var(--color-down)]",
+              "font-mono text-base font-semibold tabular-nums",
+              isUp ? "text-positive" : "text-negative",
             )}
           >
             {market ? formatPrice(market.price) : "--"}
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
           <StatInline
             label="24h Chg"
             value={market ? formatPercent(changePct) : "--"}
-            className={isUp ? "text-[var(--color-up)]" : "text-[var(--color-down)]"}
+            className={isUp ? "text-positive" : "text-negative"}
           />
           <StatInline
             label="24h High"
@@ -325,23 +216,23 @@ const ChartHeader = memo(function ChartHeader() {
       {/* Right Controls: Fills Legend + Timeframe Switcher */}
       <div className="flex items-center gap-2">
         {symbolTradeCount > 0 ? (
-          <div className="flex items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] px-2 py-0.5 text-[10px] text-[var(--text-secondary)]">
+          <div className="flex items-center gap-2 rounded-md border border-border bg-surface px-2 py-0.5 text-[10px] text-muted-foreground">
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-xs bg-[#0ecb81]" />
+              <span className="inline-block size-1.5 rounded-xs bg-positive" />
               B
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-xs bg-[#f6465d]" />
+              <span className="inline-block size-1.5 rounded-xs bg-negative" />
               S
             </span>
-            <span className="font-mono text-[var(--text-muted)]">({symbolTradeCount})</span>
+            <span className="font-mono tabular-nums">({symbolTradeCount})</span>
           </div>
         ) : null}
 
         <div
           role="group"
           aria-label="Chart timeframe"
-          className="flex items-center gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-inset)] p-0.5"
+          className="flex items-center gap-0.5 rounded-md bg-muted p-0.5"
         >
           {SUPPORTED_TIMEFRAMES.map((tf) => {
             const selected = tf === activeInterval;
@@ -352,10 +243,10 @@ const ChartHeader = memo(function ChartHeader() {
                 onClick={() => void selectInterval(tf)}
                 aria-pressed={selected}
                 className={cn(
-                  "cursor-pointer rounded px-2 py-0.5 font-mono text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-amber-400",
+                  "cursor-pointer rounded px-2 py-0.5 font-mono text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   selected
-                    ? "bg-amber-400/20 text-amber-300"
-                    : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]",
+                    ? "bg-background text-foreground shadow-xs"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {tf}
@@ -375,6 +266,7 @@ const ChartCanvas = memo(function ChartCanvas() {
   const subscribeBarCbRef = useRef<((data: KLineData) => void) | null>(null);
   const [chartReady, setChartReady] = useState(false);
 
+  const { resolvedTheme } = useTheme();
   const activeSymbol = useTradingStore((s) => s.activeSymbol);
   const activeInterval = useTradingStore((s) => s.activeInterval);
   const candlesRevision = useTradingStore((s) => s.candlesRevision);
@@ -409,7 +301,7 @@ const ChartCanvas = memo(function ChartCanvas() {
       ensureTradeMarkerOverlayRegistered(kline);
 
       const chart = kline.init(containerRef.current, {
-        styles: DARK_CEX_STYLES,
+        styles: resolveChartTheme(),
         zoomAnchor: "cursor",
       });
       if (!chart) return;
@@ -448,6 +340,17 @@ const ChartCanvas = memo(function ChartCanvas() {
       chartRef.current = null;
     };
   }, []);
+
+  // Re-sync KLineChart canvas styles & cached marker colors dynamically whenever theme flips
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !chartReady) return;
+    const raf = requestAnimationFrame(() => {
+      resolveTradeMarkerColors();
+      chart.setStyles(resolveChartTheme());
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [chartReady, resolvedTheme]);
 
   // Reload full series ONLY when candlesRevision increments (initial load, symbol or timeframe switch)
   useEffect(() => {
@@ -491,7 +394,7 @@ const ChartCanvas = memo(function ChartCanvas() {
     };
   }, [chartReady]);
 
-  // Update BUY / SELL execution markers ONLY when fills or chart series actually change
+  // Update BUY / SELL execution markers ONLY when fills, chart series, or theme change
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !chartReady) return;
@@ -522,16 +425,16 @@ const ChartCanvas = memo(function ChartCanvas() {
     if (overlays.length > 0) {
       chart.createOverlay(overlays);
     }
-  }, [chartReady, candlesRevision, symbolTrades, activeSymbol, activeInterval]);
+  }, [chartReady, candlesRevision, symbolTrades, activeSymbol, activeInterval, resolvedTheme]);
 
   return (
-    <div className="relative min-h-0 flex-1 bg-[#0d1118]" style={{ contain: "strict" }}>
+    <div className="relative min-h-0 flex-1 bg-background" style={{ contain: "strict" }}>
       <div ref={containerRef} className="h-full w-full" />
 
       {loadingChart ? (
-        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#0d1118]/70 backdrop-blur-[1px]">
-          <div className="flex items-center gap-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-panel)] px-3 py-1.5 text-xs text-[var(--text-secondary)]">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/70 backdrop-blur-[1px]">
+          <div className="flex items-center gap-2 rounded-md border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground shadow-sm">
+            <Loader2 className="size-3.5 animate-spin text-foreground" />
             <span>
               Loading {activeSymbol} ({activeInterval})…
             </span>
@@ -544,7 +447,7 @@ const ChartCanvas = memo(function ChartCanvas() {
 
 export const PriceChart = memo(function PriceChart() {
   return (
-    <section className="flex h-full min-h-[340px] flex-col bg-[var(--bg-panel)]">
+    <section className="flex h-full min-h-[340px] flex-col bg-background">
       <ChartHeader />
       <ChartCanvas />
     </section>
@@ -562,10 +465,10 @@ function StatInline({
 }) {
   return (
     <div className="flex flex-col leading-tight">
-      <span className="text-[10px] text-[var(--text-muted)]">{label}</span>
+      <span className="text-[10px] text-muted-foreground">{label}</span>
       <span
         className={cn(
-          "font-mono text-[11px] font-medium text-[var(--text-primary)] tabular-nums",
+          "font-mono text-[11px] font-medium text-foreground tabular-nums",
           className,
         )}
       >
