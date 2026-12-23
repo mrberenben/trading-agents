@@ -6,6 +6,8 @@
 > **Educational Simulation Only — Not Financial Advice.**
 > This project never integrates authenticated exchange trading APIs, API keys, or real order execution. All market data comes strictly from public market-data-only endpoints, and all positions, margin, fees, slippage, and liquidations are locally simulated.
 
+![Trading Agents Workstation UI](docs/assets/workstation-preview.png)
+
 ---
 
 ## Pre-Trained Weights on Hugging Face
